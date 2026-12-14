@@ -1,0 +1,851 @@
+import { useState, useRef, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Layers3,
+  Network,
+  BookOpen,
+  Route,
+  Plus,
+  RotateCcw,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  Activity,
+  Timer,
+  Gauge,
+  TriangleAlert,
+  Lightbulb,
+  X,
+  ArrowRight,
+  Settings2,
+  Download,
+  Upload,
+  Undo2,
+  ChartSpline,
+  GitCompare,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+} from "lucide-react";
+import {
+  initial,
+  presets,
+  preset,
+  names,
+  labels,
+  times,
+  simulate,
+  type Config,
+  type Result,
+  type Key,
+} from "./model.ts";
+import { Graph, icons } from "./graph.tsx";
+import { Chart } from "./chart.tsx";
+import "@fontsource-variable/noto-sans-kr";
+import "./style.css";
+const fmt = (v: number, d = 1) =>
+  v.toLocaleString("ko", { maximumFractionDigits: d });
+const ns = (v: number) =>
+  v >= 1e6
+    ? fmt(v / 1e6, 4) + " ms"
+    : v >= 1000
+      ? fmt(v / 1000, 3) + " μs"
+      : fmt(v, 3) + " ns";
+const keys = Object.keys(initial.nodes) as Key[];
+const settings = {
+  users: ["동시 사용자", 1, 1e8, "명"],
+  dau: ["일간 활성 사용자", 1, 1e8, "명"],
+  requests: ["일일 요청 / 인", 1, 10000, "회"],
+  peak: ["피크 배율", 1, 50, "배"],
+  rate: ["초당 요청 / 인", 0.1, 20, "회"],
+  read: ["읽기 비율", 0, 100, "%"],
+  static: ["정적 파일 비율", 0, 100, "%"],
+  size: ["응답 크기", 1, 4096, "KB"],
+  hit: ["Redis 적중률", 0, 100, "%"],
+  edge: ["CDN 적중률", 0, 100, "%"],
+  skew: ["첫 샤드로 고정할 비율", 0, 100, "%"],
+  lag: ["복제 지연 가정", 0, 5000, "ms"],
+  remote: ["해외 요청 비율", 0, 100, "%"],
+  cpu: ["CPU 작업량", 1, 1000, "%"],
+  base: ["기본 왕복 시간", 0, 1000, "ms"],
+} as const;
+type Field = keyof typeof settings;
+function validate(v: Config) {
+  for (const k of Object.keys(settings) as Field[]) {
+    const [, min, max] = settings[k];
+    if (!Number.isFinite(v[k]) || v[k] < min || v[k] > max) throw Error();
+  }
+  for (const k of keys)
+    for (const [x, a, b] of [
+      [v.nodes[k], ["db", "web", "worker"].includes(k) ? 1 : 0, 16],
+      [v.slots[k], 1, 256],
+    ])
+      if (!Number.isInteger(x) || x < a || x > b) throw Error();
+  if (
+    !Array.isArray(v.lat) ||
+    v.lat.length !== times.length ||
+    v.lat.some((x) => !(x > 0 && x <= 1e10 && Number.isFinite(x))) ||
+    ![v.daily, v.region, v.ssd].every((x) => [0, 1].includes(x))
+  )
+    throw Error();
+  return v;
+}
+function load() {
+  try {
+    return validate(JSON.parse(localStorage.getItem("scale-v1")!));
+  } catch {
+    return initial;
+  }
+}
+function suggest(c: Config, r: Result) {
+  const k = r.hot,
+    n = c.nodes;
+  if (r.stats[k].load < 0.8) return null;
+  if (k === "db" && !n.cache && c.read >= 50)
+    return {
+      k: "cache" as Key,
+      title: "Redis 캐시 추가",
+      why: "반복 조회를 메모리에서 처리해 DB 읽기 요청을 줄입니다. 데이터 변경 시 캐시 갱신이 필요합니다.",
+    };
+  if (k === "db" && !n.rep && c.read > 75)
+    return {
+      k: "rep" as Key,
+      title: "읽기 복제본 추가",
+      why: "조회 부하를 분리합니다. 복제 지연으로 최신 데이터가 늦게 보일 수 있습니다.",
+    };
+  if (k === "web" && !n.cdn && c.static >= 30)
+    return {
+      k: "cdn" as Key,
+      title: "CDN 추가",
+      why: "정적 파일을 가까운 서버에서 제공합니다. 캐시 만료 정책이 필요합니다.",
+    };
+  if (n[k] >= 16) return null;
+  return {
+    k,
+    title: k === "db" ? "DB 샤딩 적용" : names[k] + " 증설",
+    why:
+      k === "db"
+        ? "데이터를 분산합니다. 특정 키에 요청이 몰리면 효과가 줄어듭니다."
+        : "처리 용량을 늘립니다. 서버 비용과 운영 부담이 증가합니다.",
+  };
+}
+function Numeric({
+  v,
+  min,
+  max,
+  change,
+}: {
+  v: number;
+  min: number;
+  max: number;
+  change: (n: number) => void;
+}) {
+  return (
+    <input
+      type="number"
+      key={v}
+      min={min}
+      max={max}
+      defaultValue={v}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      onBlur={(e) => {
+        let x = e.target.valueAsNumber;
+        if (Number.isFinite(x) && x >= min && x <= max) change(x);
+        else e.target.value = String(v);
+      }}
+    />
+  );
+}
+const metrics = ["요청 처리량", "평균 응답 시간", "P95 응답 시간", "실패율"];
+const values = (r: Result) => [
+  r.rps * (1 - r.error / 100),
+  r.avg,
+  r.p95,
+  r.error,
+];
+const units = ["RPS", "ms", "ms", "%"];
+function App() {
+  const [c, set] = useState(load),
+    [page, show] = useState(""),
+    [scenario, choose] = useState(
+      Number(localStorage.getItem("scale-scenario")) || 0,
+    ),
+    [run, play] = useState(true),
+    [large, expand] = useState(false);
+  const [state, update] = useState<{
+    result: Result;
+    curve: number[][];
+    config: Config;
+  }>(() => ({ result: simulate(c), curve: [], config: c }));
+  const [old, save] = useState<typeof state | null>(null);
+  const input = useRef<HTMLInputElement>(null),
+    dlg = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    try {
+      localStorage.setItem("scale-v1", JSON.stringify(c));
+    } catch {}
+    const worker = new Worker(new URL("./worker.ts", import.meta.url), {
+      type: "module",
+    });
+    const timer = setTimeout(() => worker.postMessage(c), 70);
+    worker.onmessage = (e) => update({ ...e.data, config: c });
+    return () => {
+      clearTimeout(timer);
+      worker.terminate();
+    };
+  }, [c]);
+  useEffect(() => {
+    if (page) {
+      dlg.current?.showModal();
+      dlg.current?.scrollTo(0, 0);
+    } else dlg.current?.close();
+  }, [page]);
+  const r = state.result,
+    k = r.hot,
+    busy = state.config !== c,
+    rec = suggest(c, r),
+    node = page as Key;
+  function patch(p: Partial<Config>) {
+    set({ ...c, ...p });
+  }
+  function change(id: Key, v: number) {
+    patch({ nodes: { ...c.nodes, [id]: v } });
+  }
+  function range(id: Field, log = false) {
+    const [name, min, max, unit] = settings[id],
+      v = c[id];
+    const value = log ? Math.log10(v) : v,
+      end = log ? Math.log10(max) : max,
+      start = log ? 0 : min;
+    return (
+      <div className="field" key={id}>
+        <label>
+          {name}
+          <b>
+            {fmt(v)}
+            {unit}
+          </b>
+        </label>
+        <input
+          aria-label={name}
+          type="range"
+          style={{
+            background:
+              "linear-gradient(to right,#3266ef " +
+              ((value - start) / (end - start)) * 100 +
+              "%,#e5eaf3 0)",
+          }}
+          min={start}
+          max={end}
+          step={log ? 0.01 : id === "rate" ? 0.1 : 1}
+          value={value}
+          onChange={(e) =>
+            patch({
+              [id]: log ? Math.round(10 ** +e.target.value) : +e.target.value,
+            })
+          }
+        />
+        {log && id !== "size" && (
+          <small className="row">
+            <span>1명</span>
+            <span>1만</span>
+            <span>1억</span>
+          </small>
+        )}
+      </div>
+    );
+  }
+  function toggle(id: "region" | "ssd" | "daily", a: string, b: string) {
+    return (
+      <div className="switch">
+        {[a, b].map((v, i) => (
+          <button
+            key={i}
+            className={c[id] === i ? "chosen" : ""}
+            onClick={() => patch({ [id]: i })}
+          >
+            {v}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  function options(id: Key) {
+    return (
+      <>
+        <label>
+          수량{" "}
+          {id === "db"
+            ? "(샤드 수)"
+            : !["web", "worker"].includes(id)
+              ? " · 0이면 비활성"
+              : ""}
+          <Numeric
+            min={["web", "db", "worker"].includes(id) ? 1 : 0}
+            max={16}
+            v={c.nodes[id]}
+            change={(v) => change(id, Math.round(v))}
+          />
+        </label>
+        <label>
+          대당 동시 처리 슬롯
+          <Numeric
+            min={1}
+            max={256}
+            v={c.slots[id]}
+            change={(v) =>
+              patch({ slots: { ...c.slots, [id]: Math.round(v) } })
+            }
+          />
+        </label>
+      </>
+    );
+  }
+  const comparison = old && (
+    <div>
+      {metrics.map((m, i) => (
+        <label key={m}>
+          {m}
+          <span>
+            {fmt(values(old.result)[i], 2)} →{" "}
+            <b>
+              {fmt(values(r)[i], 2)} {units[i]}
+            </b>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+  const tabs = [
+    ["", "시뮬레이터", Network],
+    ["trace", "요청 추적", Route],
+    ["book", "지연 시간 사전", BookOpen],
+  ] as const;
+  const title: Record<string, string> = {
+    ...names,
+    user: "트래픽 상세 설정",
+    book: "지연 시간 사전",
+    trace: "요청 추적",
+    add: "시스템 구성",
+    compare: "확장 전후 비교",
+    io: "설정 관리",
+    reset: "초기화",
+  };
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <Layers3 size={31} strokeWidth={2.6} />
+          ScaleLab
+        </div>
+        <nav>
+          {tabs.map(([p, t, I]) => (
+            <button
+              key={p}
+              className={!p ? "active" : ""}
+              onClick={() => show(p)}
+            >
+              <I />
+              {t}
+            </button>
+          ))}
+        </nav>
+        <button
+          className="icon"
+          title="설정 가져오기 및 내보내기"
+          onClick={() => show("io")}
+        >
+          <Settings2 />
+        </button>
+      </header>
+      <main>
+        <section className="top">
+          <h1>시스템 시뮬레이터</h1>
+          <select
+            aria-label="학습 시나리오"
+            value={scenario}
+            onChange={(e) => {
+              choose(+e.target.value);
+              localStorage.setItem("scale-scenario", e.target.value);
+              set(preset(+e.target.value));
+              save(null);
+            }}
+          >
+            {presets.map(([v], i) => (
+              <option key={v} value={i}>
+                {v} 시나리오
+              </option>
+            ))}
+          </select>
+          <button onClick={() => show("reset")}>
+            <RotateCcw />
+            초기화
+          </button>
+          <button
+            className="primary"
+            title="요청 흐름 애니메이션 제어"
+            onClick={() => play(!run)}
+          >
+            {run ? <Pause fill="currentColor" /> : <Play />}
+            {run ? "일시정지" : "흐름 재생"}
+          </button>
+        </section>
+        <div className="layout">
+          <aside className="panel">
+            <h3>
+              <SlidersHorizontal />
+              트래픽 설정
+            </h3>
+            {toggle("daily", "동시 사용자", "DAU")}
+            {range(c.daily ? "dau" : "users", true)}
+            {c.daily ? (
+              <>
+                {range("requests")}
+                {range("peak")}
+              </>
+            ) : (
+              range("rate")
+            )}
+            <div className="summary">
+              <span>초당 요청 수</span>
+              <strong>
+                {fmt(r.rps)} <small>RPS</small>
+              </strong>
+            </div>
+            <hr />
+            <h3>요청 특성</h3>
+            {range("read")}
+            <small className="row">
+              <span>읽기 {c.read}%</span>
+              <span>쓰기 {100 - c.read}%</span>
+            </small>
+            {range("static")}
+            {range("size", true)}
+            <button className="full" onClick={() => show("user")}>
+              상세 설정 <ChevronRight />
+            </button>
+          </aside>
+          <article>
+            <div className="panel metrics">
+              {metrics.map((m, i) => {
+                const Icon = [Activity, Timer, Gauge, TriangleAlert][i];
+                return (
+                  <div key={m}>
+                    <span>
+                      <Icon />
+                      {m}
+                    </span>
+                    <strong>
+                      {i === 1 || i === 2
+                        ? r.error === 100
+                          ? "—"
+                          : fmt(values(r)[i], 2)
+                        : fmt(values(r)[i], 2)}{" "}
+                      <small>{units[i]}</small>
+                    </strong>
+                  </div>
+                );
+              })}
+            </div>
+            <div className={"panel map " + (large ? "large" : "")}>
+              <div className="bar">
+                <h3>시스템 아키텍처</h3>
+                <small className="live">
+                  {busy
+                    ? "계산 중"
+                    : !run
+                      ? "흐름 정지"
+                      : r.weight > 1
+                        ? "표본 시뮬레이션"
+                        : "시뮬레이션 중"}
+                </small>
+                <button
+                  onClick={() => {
+                    save(state);
+                    show("add");
+                  }}
+                >
+                  <Plus />
+                  구성 요소
+                </button>
+                <button
+                  className="icon"
+                  title="화면 크기 전환"
+                  onClick={() => expand(!large)}
+                >
+                  {large ? <Minimize2 /> : <Maximize2 />}
+                </button>
+              </div>
+              <div className="canvas">
+                <Graph
+                  c={c}
+                  r={r}
+                  run={run}
+                  open={(id) => {
+                    if (id !== "user") save(state);
+                    show(id);
+                  }}
+                />
+              </div>
+              <div className="legend">
+                <span>● 정상</span>
+                <span>● 주의 ≥ 80%</span>
+                <span>● 과부하 ≥ 100%</span>
+                <button onClick={() => show("trace")}>
+                  요청 추적 <ArrowRight />
+                </button>
+              </div>
+            </div>
+            <div className="analysis-row">
+              <div className="panel plot">
+                <h3>
+                  <ChartSpline />
+                  사용자 수별 응답 시간 <small>ms</small>
+                </h3>
+                <div className="row">
+                  <small>점선은 현재 사용자 수</small>
+                  <small>
+                    <b>● P95</b>　<span>● 평균</span>
+                  </small>
+                </div>
+                <Chart data={state.curve} />
+              </div>
+              <div className="panel advice">
+                <h3>
+                  <Lightbulb />
+                  확장 추천
+                </h3>
+                <strong>
+                  {rec
+                    ? rec.title
+                    : r.stats[k].load >= 0.8
+                      ? "처리 용량 확인"
+                      : "현재 부하 안정적"}
+                </strong>
+                <p>
+                  {names[k]} 부하가 {fmt(r.stats[k].load * 100)}%입니다.{" "}
+                  {rec?.why ??
+                    (r.stats[k].load >= 0.8
+                      ? "동시 처리 슬롯을 조정하세요."
+                      : "사용자를 늘려 첫 병목을 찾아보세요.")}
+                </p>
+                <div className="row">
+                  {rec && (
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() => {
+                        save(state);
+                        change(rec.k, c.nodes[rec.k] + 1);
+                        show("compare");
+                      }}
+                    >
+                      적용하고 비교 <ArrowRight />
+                    </button>
+                  )}
+                  {old && (
+                    <button onClick={() => show("compare")}>
+                      <GitCompare />
+                      비교
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+        <footer>
+          학습용 추정치 · 가상 시간 6초 ·{" "}
+          {r.weight > 1 ? "가중 표본" : "개별 요청"} · 설정은 이 브라우저에 자동
+          저장됩니다.
+        </footer>
+      </main>
+      <dialog
+        ref={dlg}
+        onCancel={() => show("")}
+        onClick={(e) => {
+          if (e.target === dlg.current) show("");
+        }}
+      >
+        <div className="inside">
+          <div className="bar">
+            <h2>{title[page]}</h2>
+            <button className="icon" aria-label="닫기" onClick={() => show("")}>
+              <X />
+            </button>
+          </div>
+          {page === "book" && (
+            <>
+              <p>
+                알렉스 쉬의 대규모 시스템 설계 기초 2장에 나온 13가지
+                참고값입니다. 숫자를 바꾸면 모든 요청을 다시 계산합니다. 입력
+                단위는 ns입니다.
+              </p>
+              <a
+                href="https://levendlee.com/2023/12/18/system-design-interview-by-alex-xu-chapter-2-back-of-the-envelope-estimation/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                2장 참고 표 ↗
+              </a>
+              {labels.map((l, i) => (
+                <div key={l}>
+                  {i === 13 && (
+                    <h3>
+                      추가 항목 ·{" "}
+                      <a
+                        href="https://www.7-cpu.com/cpu/Skylake.html"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Skylake L3 측정 사례
+                      </a>{" "}
+                      / SSD 실험 가정
+                    </h3>
+                  )}
+                  <label>
+                    {l}
+                    <b>{ns(c.lat[i])}</b>
+                    <Numeric
+                      v={c.lat[i]}
+                      min={0.001}
+                      max={1e10}
+                      change={(v) =>
+                        patch({ lat: c.lat.map((a, j) => (i === j ? v : a)) })
+                      }
+                    />
+                  </label>
+                </div>
+              ))}
+              <button onClick={() => patch({ lat: times })}>참고값 복원</button>
+            </>
+          )}
+          {page === "trace" && (
+            <>
+              <p>
+                유입량 ={" "}
+                {c.daily
+                  ? "DAU × 일일 요청 × 피크 배율 ÷ 86,400"
+                  : "동시 사용자 × 초당 요청"}{" "}
+                = {fmt(r.rps)} RPS. 성공한 요청의 중앙값은 {fmt(r.p50, 3)} ms,
+                P99는 {fmt(r.p99, 3)} ms입니다.
+              </p>
+              {Object.values(r.traces).map((tr, i) => (
+                <details key={tr.kind + i} open={i === 0}>
+                  <summary>
+                    {tr.kind} ·{" "}
+                    {tr.failed ? "대기 2초 초과" : ns(tr.total * 1e6)}
+                  </summary>
+                  {tr.steps.map((s, j) => (
+                    <div key={j}>
+                      <label>
+                        {s.async ? "비동기 · " : ""}
+                        {s.name}
+                        <b>{ns(s.ms * 1e6)}</b>
+                      </label>
+                      <small>
+                        {s.formula} · 대기 {ns(s.wait * 1e6)}
+                      </small>
+                    </div>
+                  ))}
+                </details>
+              ))}
+              <p>
+                경로별 표본 1건입니다. CPU 기준 작업은 L1 20만 회, L2 2만 회, L3
+                2천 회, 분기 실패 1천 회, 잠금 100회, 메모리 1만 회로
+                가정합니다. 현재 {ns(r.cpu * 1e6)}입니다.
+              </p>
+              <p>
+                부하 = 초당 유입 × 처리 시간 ÷ 동시 처리 슬롯. 샤드는 최대
+                부하를 표시합니다. 반복 조회와 정적 파일의 적중 여부는 설정한
+                확률로 결정합니다. 대량 요청은 가중 표본으로 슬롯을 균등
+                분배합니다. 그래프는 각 구간을 최대 2천 건으로 근사합니다.
+              </p>
+              {r.asyncTime > 0 && (
+                <p>
+                  백그라운드 작업 포함 평균 {fmt(r.asyncTime)} ms · 종료 시 남은
+                  워커 작업 약 {fmt(r.stats.worker?.backlog || 0)}건
+                </p>
+              )}
+              {r.replicaReads > 0 && (
+                <p>
+                  복제 지연 {c.lag} ms의 영향을 받을 수 있는 조회{" "}
+                  {fmt(r.replicaReads)} RPS
+                </p>
+              )}
+              <button onClick={() => show("book")}>지연 시간 사전</button>
+            </>
+          )}
+          {page === "user" && (
+            <>
+              {range("remote")}
+              {toggle("region", "단일 데이터센터", "해외 센터 추가")}
+              {range("base")}
+              {range("cpu")}
+              {range("skew")}
+              {range("lag")}
+              {range("hit")}
+              {range("edge")}
+              {toggle("ssd", "HDD", "SSD")}
+              <p>
+                해외 센터는 장거리 왕복을 기본 왕복으로 대체합니다. 샤드 고정
+                비율을 제외한 요청은 균등 분배됩니다.
+              </p>
+            </>
+          )}
+          {page === "add" && (
+            <>
+              <p>
+                수량을 바꾸면 바로 반영됩니다. 워커는 메시지 큐와 함께 동작하고
+                NoSQL은 데이터 요청의 절반을 담당합니다.
+              </p>
+              {keys.map((id) => {
+                const I = icons[id];
+                return (
+                  <details key={id}>
+                    <summary>
+                      <I /> {names[id]} × {c.nodes[id]}
+                    </summary>
+                    {options(id)}
+                  </details>
+                );
+              })}
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => show("compare")}
+              >
+                변경 결과 비교
+              </button>
+            </>
+          )}
+          {keys.includes(node) && (
+            <>
+              <p>
+                유입 {fmt(r.stats[node]?.calls || 0)} RPS · 부하{" "}
+                {fmt((r.stats[node]?.load || 0) * 100)}% · 평균 대기{" "}
+                {fmt(r.stats[node]?.wait || 0, 3)} ms
+              </p>
+              {options(node)}
+              {node === "db" && (
+                <>
+                  {range("skew")}
+                  {toggle("ssd", "HDD", "SSD")}
+                </>
+              )}
+              {node === "cache" && range("hit")}
+              {node === "cdn" && range("edge")}
+              {node === "rep" && range("lag")}
+              <button onClick={() => show("trace")}>요청 추적</button>
+            </>
+          )}
+          {page === "compare" && old && (
+            <>
+              {busy ? (
+                "계산 중…"
+              ) : (
+                <>
+                  <p>
+                    {keys
+                      .filter((id) => old.config.nodes[id] !== c.nodes[id])
+                      .map(
+                        (id) =>
+                          names[id] +
+                          " " +
+                          old.config.nodes[id] +
+                          " → " +
+                          c.nodes[id],
+                      )
+                      .join(" · ") || "설정 비교"}{" "}
+                    / 유입 {fmt(old.result.rps)} → {fmt(r.rps)} RPS
+                  </p>
+                  {comparison}
+                  <p>
+                    최대 부하 · {names[old.result.hot]}{" "}
+                    {fmt(old.result.stats[old.result.hot].load * 100)}% →{" "}
+                    {names[k]} {fmt(r.stats[k].load * 100)}%
+                  </p>
+                </>
+              )}
+              <button
+                onClick={() => {
+                  set(old.config);
+                  save(null);
+                  show("");
+                }}
+              >
+                <Undo2 />
+                이전 구성 복원
+              </button>
+            </>
+          )}
+          {page === "reset" && (
+            <>
+              <p>
+                현재 시나리오의 트래픽, 서버 구성과 지연 시간을 초기값으로
+                되돌립니다.
+              </p>
+              <button
+                onClick={() => {
+                  set(preset(scenario));
+                  save(null);
+                  show("");
+                }}
+              >
+                초기화
+              </button>
+            </>
+          )}
+          {page === "io" && (
+            <>
+              <p>
+                트래픽과 시스템 구성, 연산별 지연 시간을 JSON 파일로 관리합니다.
+              </p>
+              <div className="row">
+                <button
+                  onClick={() => {
+                    const a = document.createElement("a");
+                    a.href = URL.createObjectURL(
+                      new Blob([JSON.stringify(c, null, 2)]),
+                    );
+                    a.download = "scalelab.json";
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+                  }}
+                >
+                  <Download />
+                  내보내기
+                </button>
+                <button onClick={() => input.current?.click()}>
+                  <Upload />
+                  불러오기
+                </button>
+              </div>
+              <input
+                hidden
+                ref={input}
+                type="file"
+                accept=".json"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  e.target.value = "";
+                  try {
+                    set(validate(JSON.parse(await f.text())));
+                    save(state);
+                    show("");
+                  } catch {
+                    alert("설정 형식이나 수치 범위를 확인하세요.");
+                  }
+                }}
+              />
+            </>
+          )}
+        </div>
+      </dialog>
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
