@@ -34,6 +34,7 @@ export function Chart({ data }: { data: number[][] }) {
       },
       yAxis: {
         type: "value",
+        splitNumber: 2,
         axisLabel: { color: "#74839b" },
         splitLine: { lineStyle: { color: "#e9eef4" } },
       },
@@ -56,5 +57,5 @@ export function Chart({ data }: { data: number[][] }) {
       chart.dispose();
     };
   }, [data]);
-  return <div ref={el} style={{ height: 155 }} />;
+  return <div ref={el} style={{ height: 105 }} />;
 }

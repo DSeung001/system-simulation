@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import {
   ReactFlow,
+  useNodesState,
+  type Node,
   Handle,
   Position,
   Background,
@@ -39,14 +41,36 @@ export const icons: Record<string, typeof Users> = {
   rep: Cylinder,
   region: Workflow,
 };
-function Box({ data: d }: any) {
+
+import {
+  diagram,
+  valid,
+  type Diagram,
+  type Item,
+  type Kind,
+} from "./topology.ts";
+type BoxNode = Node<{
+  k: Kind;
+  load: number;
+  suffix: string;
+  users: string;
+  target: boolean;
+  vertical: boolean;
+  active: boolean;
+}>;
+function Box({ data: d }: { data: BoxNode["data"] }) {
   const Icon = icons[d.k],
     status = d.load >= 1 ? "red" : d.load >= 0.8 ? "orange" : "";
   return (
-    <button className={"box " + status} onClick={d.open}>
-      <Handle type="target" position={Position.Left} />
+    <div className={"box " + status + (d.target ? " eligible" : "")}>
+      {d.k !== "user" && (
+        <Handle
+          type="target"
+          position={d.vertical ? Position.Top : Position.Left}
+        />
+      )}
       <div className="glyph">
-        <Icon size={29} />
+        <Icon />
       </div>
       <strong>
         {names[d.k]}
@@ -56,14 +80,21 @@ function Box({ data: d }: any) {
         <span>{d.users}</span>
       ) : (
         <>
-          <span className="util">{Number((d.load * 100).toFixed(1))}%</span>
+          <span className="util">
+            {d.active ? Number((d.load * 100).toFixed(1)) + "%" : "유입 없음"}
+          </span>
           <div className="meter">
             <i style={{ width: Math.min(100, d.load * 100) + "%" }} />
           </div>
         </>
       )}
-      <Handle type="source" position={Position.Right} />
-    </button>
+      {!["store", "nosql", "rep"].includes(d.k) && (
+        <Handle
+          type="source"
+          position={d.vertical ? Position.Bottom : Position.Right}
+        />
+      )}
+    </div>
   );
 }
 const types = { box: Box };
@@ -72,14 +103,18 @@ export function Graph({
   r,
   open,
   run,
+  edit,
 }: {
   c: Config;
   r: Result;
-  open: (k: string) => void;
+  open: (item: Item) => void;
   run: boolean;
+  edit: (g: Diagram, move?: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null),
-    [size, resize] = useState("");
+    [size, resize] = useState(""),
+    [from, start] = useState(""),
+    [del, select] = useState("");
   useEffect(() => {
     const obs = new ResizeObserver(([e]) =>
       resize(e.contentRect.width + "x" + e.contentRect.height),
@@ -87,103 +122,123 @@ export function Graph({
     obs.observe(ref.current!);
     return () => obs.disconnect();
   }, []);
-  const n = c.nodes,
-    nodes: any[] = [],
-    edges: any[] = [];
-  let x = 0;
-  function add(k: string, parents: string[], y = 0, split = false) {
-    let count = n[k as Key] || 1,
-      num = split && count <= 3 ? count : 1;
-    return Array.from({ length: num }, (_, i) => {
-      const id = k + i,
-        load = r.stats[k]?.load || 0;
-      nodes.push({
-        id,
-        type: "box",
-        position: { x, y: y + (i - (num - 1) / 2) * 169 },
-        data: {
-          k,
-          users:
-            (c.daily ? c.dau : c.users).toLocaleString() +
-            (c.daily ? " DAU" : "명"),
-          load,
-          suffix: num > 1 ? " " + (i + 1) : count > 1 ? " ×" + count : "",
-          open: () => open(k),
-        },
-      });
-      for (const source of parents) {
-        const color =
-          load >= 1 ? "#ed6157" : load >= 0.8 ? "#e69a26" : "#5086ed";
-        edges.push({
-          id: source + id,
-          source,
-          target: id,
-          animated: run,
-          style: { stroke: color, strokeWidth: 1.7 },
-          markerEnd: { type: MarkerType.ArrowClosed, color },
-        });
-      }
-      return id;
-    });
+  const g = diagram(c);
+  const vertical = window.matchMedia("(max-width: 600px)").matches;
+  function renderNodes(): BoxNode[] {
+    return g.items.map(({ id, kind: k, x, y }) => ({
+      id,
+      type: "box",
+      position: vertical ? { x: y * 1.18, y: x * 0.71 } : { x, y },
+      ariaLabel: names[k] + " " + id.slice(1),
+      data: {
+        k,
+        load: r.instances[id]?.load || 0,
+        active: !!r.instances[id],
+        suffix: k === "user" ? "" : " · " + id.slice(1),
+        users:
+          (c.daily ? c.dau : c.users).toLocaleString() +
+          (c.daily ? " DAU" : "명"),
+        vertical,
+        target: !!from && valid(g, { source: from, target: id }),
+      },
+    }));
   }
-  let prev = add("user", []);
-  const users = prev;
-  x += 224;
-  if (n.cdn) {
-    prev = add("cdn", prev, -155);
-    x += 224;
-  }
-  if (n.store) add("store", prev, -340);
-  if (n.lb) {
-    prev = add("lb", prev);
-    x += 224;
-  }
-  prev = add("web", prev, 0, true);
-  x += 224;
-  if (n.app) {
-    prev = add("app", prev);
-    x += 224;
-  }
-  const origin = prev;
-  if (n.cache) {
-    prev = add("cache", prev, -75);
-    x += 224;
-  }
-  let writes = origin;
-  if (n.mq) {
-    writes = add("mq", origin, 245);
-    x += 224;
-    writes = add("worker", writes, 245);
-    x += 224;
-  }
-  const db = add("db", [...new Set([...prev, ...writes])]);
-  if (n.nosql) add("nosql", [...new Set([...prev, ...writes])], 185);
-  if (n.rep) add("rep", [...prev, ...db], -185);
-  if (n.cdn)
-    edges.push({
-      id: "dynamic",
-      source: users[0],
-      target: n.lb ? "lb0" : "web0",
-      type: "smoothstep",
-      style: { stroke: "#879bbf" },
-    });
+  const [nodes, setNodes, onNodesChange] = useNodesState(renderNodes());
+  useEffect(() => {
+    setNodes(renderNodes());
+  }, [c, r, from, vertical]);
+  const edges = g.links.map(({ source, target }) => {
+    const id = source + "-" + target,
+      color = del === id ? "#e23e39" : "#5377be";
+    return {
+      id,
+      source,
+      target,
+      animated: run && !!r.flows[id],
+      style: { stroke: color, strokeWidth: del === id ? 3 : 1.7 },
+      interactionWidth: 25,
+      markerEnd: { type: MarkerType.ArrowClosed, color },
+    };
+  });
+  const chosen = edges.find((e) => e.id === del);
   return (
-    <div style={{ height: "100%" }} ref={ref}>
+    <div className="sandbox" ref={ref}>
       <ReactFlow
-        key={size + nodes.map((n) => n.id).join()}
+        key={size + nodes.map((n) => n.id + n.data.k).join()}
         nodes={nodes}
         edges={edges}
         nodeTypes={types}
-        nodesDraggable={false}
-        nodesConnectable={false}
+        onNodesChange={onNodesChange}
+        deleteKeyCode={null}
+        onNodeClick={(ev, node) => {
+          if ((ev.target as Element).closest(".react-flow__handle")) return;
+          select("");
+          open(g.items.find((i) => i.id === node.id)!);
+        }}
+        onNodeDragStop={(_, node) =>
+          edit(
+            {
+              ...g,
+              items: g.items.map((i) =>
+                i.id === node.id
+                  ? {
+                      ...i,
+                      ...(vertical
+                        ? {
+                            x: node.position.y / 0.71,
+                            y: node.position.x / 1.18,
+                          }
+                        : node.position),
+                    }
+                  : i,
+              ),
+            },
+            true,
+          )
+        }
+        onConnectStart={(_, p) => {
+          select("");
+          if (p.handleType === "source") start(p.nodeId ?? "");
+        }}
+        onConnectEnd={() => start("")}
+        isValidConnection={(l) => valid(g, l)}
+        onConnect={(l) => {
+          if (valid(g, l))
+            edit({
+              ...g,
+              links: [...g.links, { source: l.source, target: l.target }],
+            });
+        }}
+        onEdgeClick={(_, e) => select(e.id)}
+        onPaneClick={() => select("")}
         fitView
-        fitViewOptions={{ padding: "8%", maxZoom: 1.24 }}
-        minZoom={0.15}
+        fitViewOptions={{ padding: vertical ? "4%" : "10%", maxZoom: 1.35 }}
+        minZoom={0.06}
         zoomOnScroll={false}
       >
         <Background gap={20} size={0.9} color="#d9e0ea" />
         <Controls showInteractive={false} />
       </ReactFlow>
+      {chosen && (
+        <div className="unlink">
+          <small>{(r.flows[chosen.id] || 0).toFixed(1)} RPS</small>
+          <button
+            onClick={() => {
+              edit({
+                ...g,
+                links: g.links.filter(
+                  (l) =>
+                    l.source !== chosen.source || l.target !== chosen.target,
+                ),
+              });
+              select("");
+            }}
+          >
+            연결 삭제
+          </button>
+          <button onClick={() => select("")}>취소</button>
+        </div>
+      )}
     </div>
   );
 }

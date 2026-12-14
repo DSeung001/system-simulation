@@ -1,8 +1,15 @@
+import {
+  diagram,
+  insert,
+  remove,
+  validateDiagram,
+  configure,
+  type Diagram,
+} from "./topology.ts";
 import { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Layers3,
-  Network,
+  ChevronDown,
   BookOpen,
   Route,
   Plus,
@@ -77,7 +84,11 @@ function validate(v: Config) {
   }
   for (const k of keys)
     for (const [x, a, b] of [
-      [v.nodes[k], ["db", "web", "worker"].includes(k) ? 1 : 0, 16],
+      [
+        v.nodes[k],
+        v.graph ? 0 : ["db", "web", "worker"].includes(k) ? 1 : 0,
+        16,
+      ],
       [v.slots[k], 1, 256],
     ])
       if (!Number.isInteger(x) || x < a || x > b) throw Error();
@@ -88,6 +99,10 @@ function validate(v: Config) {
     ![v.daily, v.region, v.ssd].every((x) => [0, 1].includes(x))
   )
     throw Error();
+  if (v.graph) {
+    validateDiagram(v.graph);
+    return configure(v, v.graph);
+  }
   return v;
 }
 function load() {
@@ -100,7 +115,7 @@ function load() {
 function suggest(c: Config, r: Result) {
   const k = r.hot,
     n = c.nodes;
-  if (r.stats[k].load < 0.8) return null;
+  if (!k || r.missing || (r.stats[k]?.load || 0) < 0.8) return null;
   if (k === "db" && !n.cache && c.read >= 50)
     return {
       k: "cache" as Key,
@@ -144,6 +159,7 @@ function Numeric({
     <input
       type="number"
       key={v}
+      step="any"
       min={min}
       max={max}
       defaultValue={v}
@@ -167,7 +183,9 @@ const values = (r: Result) => [
 ];
 const units = ["RPS", "ms", "ms", "%"];
 function App() {
-  const [c, set] = useState(load),
+  const [traffic, fold] = useState(false),
+    [selected, pick] = useState(""),
+    [c, set] = useState(load),
     [page, show] = useState(""),
     [scenario, choose] = useState(
       Number(localStorage.getItem("scale-scenario")) || 0,
@@ -210,8 +228,24 @@ function App() {
   function patch(p: Partial<Config>) {
     set({ ...c, ...p });
   }
+  const g = diagram(c);
+  const previous = old
+    ? configure(old.config, diagram(old.config)).nodes
+    : null;
+  const current = configure(c, g).nodes;
+  function edit(next: Diagram, move = false) {
+    if (!move) save(state);
+    set(configure(c, next));
+  }
   function change(id: Key, v: number) {
-    patch({ nodes: { ...c.nodes, [id]: v } });
+    let next = g;
+    const peers = g.items
+      .filter((i) => i.kind === id)
+      .sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
+    for (let i = peers.length; i < v; i++)
+      next = insert(next, id, true, selected);
+    for (let i = peers.length; i > v; i--) next = remove(next, peers[i - 1].id);
+    edit(next);
   }
   function range(id: Field, log = false) {
     const [name, min, max, unit] = settings[id],
@@ -223,10 +257,15 @@ function App() {
       <div className="field" key={id}>
         <label>
           {name}
-          <b>
-            {fmt(v)}
+          <span className="amount">
+            <Numeric
+              v={v}
+              min={min}
+              max={max}
+              change={(n) => patch({ [id]: id === "rate" ? n : Math.round(n) })}
+            />
             {unit}
-          </b>
+          </span>
         </label>
         <input
           aria-label={name}
@@ -276,28 +315,24 @@ function App() {
     return (
       <>
         <label>
-          수량{" "}
-          {id === "db"
-            ? "(샤드 수)"
-            : !["web", "worker"].includes(id)
-              ? " · 0이면 비활성"
-              : ""}
+          같은 종류의 전체 수량 {id === "db" ? "(샤드 수)" : ""}
           <Numeric
-            min={["web", "db", "worker"].includes(id) ? 1 : 0}
+            min={1}
             max={16}
             v={c.nodes[id]}
             change={(v) => change(id, Math.round(v))}
           />
         </label>
         <label>
-          대당 동시 처리 슬롯
+          동일 종류의 대당 처리 슬롯
           <Numeric
             min={1}
             max={256}
             v={c.slots[id]}
-            change={(v) =>
-              patch({ slots: { ...c.slots, [id]: Math.round(v) } })
-            }
+            change={(v) => {
+              save(state);
+              patch({ slots: { ...c.slots, [id]: Math.round(v) } });
+            }}
           />
         </label>
       </>
@@ -319,7 +354,6 @@ function App() {
     </div>
   );
   const tabs = [
-    ["", "시뮬레이터", Network],
     ["trace", "요청 추적", Route],
     ["book", "지연 시간 사전", BookOpen],
   ] as const;
@@ -328,7 +362,8 @@ function App() {
     user: "트래픽 상세 설정",
     book: "지연 시간 사전",
     trace: "요청 추적",
-    add: "시스템 구성",
+    add: "구성 요소 추가",
+    advice: "개선사항 추천",
     compare: "확장 전후 비교",
     io: "설정 관리",
     reset: "초기화",
@@ -336,15 +371,12 @@ function App() {
   return (
     <>
       <header>
-        <div className="brand">
-          <Layers3 size={31} strokeWidth={2.6} />
-          ScaleLab
-        </div>
+        <h1>시스템 시뮬레이터</h1>
         <nav>
           {tabs.map(([p, t, I]) => (
             <button
               key={p}
-              className={!p ? "active" : ""}
+
               onClick={() => show(p)}
             >
               <I />
@@ -362,7 +394,15 @@ function App() {
       </header>
       <main>
         <section className="top">
-          <h1>시스템 시뮬레이터</h1>
+          <button aria-expanded={traffic} onClick={() => fold(!traffic)}>
+            <SlidersHorizontal />
+            트래픽 설정 <ChevronDown />
+          </button>
+          <small className="snapshot">
+            {c.daily ? "DAU" : "동시 사용자"}{" "}
+            <b>{fmt(c.daily ? c.dau : c.users)}</b> · {fmt(r.rps)} RPS · 읽기{" "}
+            {c.read}% · {fmt(c.size)} KB
+          </small>
           <select
             aria-label="학습 시나리오"
             value={scenario}
@@ -393,62 +433,35 @@ function App() {
           </button>
         </section>
         <div className="layout">
-          <aside className="panel">
-            <h3>
-              <SlidersHorizontal />
-              트래픽 설정
-            </h3>
-            {toggle("daily", "동시 사용자", "DAU")}
-            {range(c.daily ? "dau" : "users", true)}
-            {c.daily ? (
-              <>
-                {range("requests")}
-                {range("peak")}
-              </>
-            ) : (
-              range("rate")
-            )}
-            <div className="summary">
-              <span>초당 요청 수</span>
-              <strong>
-                {fmt(r.rps)} <small>RPS</small>
-              </strong>
-            </div>
-            <hr />
-            <h3>요청 특성</h3>
-            {range("read")}
-            <small className="row">
-              <span>읽기 {c.read}%</span>
-              <span>쓰기 {100 - c.read}%</span>
-            </small>
-            {range("static")}
-            {range("size", true)}
-            <button className="full" onClick={() => show("user")}>
-              상세 설정 <ChevronRight />
-            </button>
-          </aside>
+          {traffic && (
+            <aside className="panel traffic">
+              {toggle("daily", "동시 사용자", "DAU")}
+              {range(c.daily ? "dau" : "users", true)}
+              {c.daily ? (
+                <>
+                  {range("requests")}
+                  {range("peak")}
+                </>
+              ) : (
+                range("rate")
+              )}
+              <div className="summary">
+                <span>초당 요청 수</span>
+                <strong>
+                  {fmt(r.rps)} <small>RPS</small>
+                </strong>
+              </div>
+
+              {range("read")}
+
+              {range("static")}
+              {range("size", true)}
+              <button className="full" onClick={() => show("user")}>
+                상세 설정 <ChevronRight />
+              </button>
+            </aside>
+          )}
           <article>
-            <div className="panel metrics">
-              {metrics.map((m, i) => {
-                const Icon = [Activity, Timer, Gauge, TriangleAlert][i];
-                return (
-                  <div key={m}>
-                    <span>
-                      <Icon />
-                      {m}
-                    </span>
-                    <strong>
-                      {i === 1 || i === 2
-                        ? r.error === 100
-                          ? "—"
-                          : fmt(values(r)[i], 2)
-                        : fmt(values(r)[i], 2)}{" "}
-                      <small>{units[i]}</small>
-                    </strong>
-                  </div>
-                );
-              })}
-            </div>
             <div className={"panel map " + (large ? "large" : "")}>
               <div className="bar">
                 <h3>시스템 아키텍처</h3>
@@ -461,15 +474,24 @@ function App() {
                         ? "표본 시뮬레이션"
                         : "시뮬레이션 중"}
                 </small>
-                <button
-                  onClick={() => {
-                    save(state);
-                    show("add");
-                  }}
-                >
+                <button onClick={() => show("add")}>
                   <Plus />
-                  구성 요소
+                  요소 추가
                 </button>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => show("advice")}
+                >
+                  <Lightbulb />
+                  개선사항 추천
+                </button>
+                {old && (
+                  <button title="전후 비교" onClick={() => show("compare")}>
+                    <GitCompare />
+                    비교
+                  </button>
+                )}
                 <button
                   className="icon"
                   title="화면 크기 전환"
@@ -483,13 +505,19 @@ function App() {
                   c={c}
                   r={r}
                   run={run}
-                  open={(id) => {
-                    if (id !== "user") save(state);
-                    show(id);
+                  edit={edit}
+                  open={(item) => {
+                    pick(item.id);
+                    show(item.kind);
                   }}
                 />
               </div>
               <div className="legend">
+                <small className="guide">
+                  {r.missing > 0
+                    ? "경로 누락 " + fmt(r.missing) + "% · 연결을 확인하세요"
+                    : "카드를 옮기거나 파란 점을 다른 요소의 빈 점으로 드래그하세요. 선을 눌러 연결을 삭제할 수 있습니다."}
+                </small>
                 <span>● 정상</span>
                 <span>● 주의 ≥ 80%</span>
                 <span>● 과부하 ≥ 100%</span>
@@ -499,59 +527,39 @@ function App() {
               </div>
             </div>
             <div className="analysis-row">
+              <div className="panel metrics">
+                {metrics.map((m, i) => {
+                  const Icon = [Activity, Timer, Gauge, TriangleAlert][i];
+                  return (
+                    <div key={m}>
+                      <span>
+                        <Icon />
+                        {m}
+                      </span>
+                      <strong>
+                        {i === 1 || i === 2
+                          ? r.error === 100
+                            ? "—"
+                            : fmt(values(r)[i], 2)
+                          : fmt(values(r)[i], 2)}{" "}
+                        <small>{units[i]}</small>
+                      </strong>
+                    </div>
+                  );
+                })}
+              </div>
+
               <div className="panel plot">
                 <h3>
                   <ChartSpline />
                   사용자 수별 응답 시간 <small>ms</small>
                 </h3>
                 <div className="row">
-                  <small>점선은 현재 사용자 수</small>
                   <small>
                     <b>● P95</b>　<span>● 평균</span>
                   </small>
                 </div>
                 <Chart data={state.curve} />
-              </div>
-              <div className="panel advice">
-                <h3>
-                  <Lightbulb />
-                  확장 추천
-                </h3>
-                <strong>
-                  {rec
-                    ? rec.title
-                    : r.stats[k].load >= 0.8
-                      ? "처리 용량 확인"
-                      : "현재 부하 안정적"}
-                </strong>
-                <p>
-                  {names[k]} 부하가 {fmt(r.stats[k].load * 100)}%입니다.{" "}
-                  {rec?.why ??
-                    (r.stats[k].load >= 0.8
-                      ? "동시 처리 슬롯을 조정하세요."
-                      : "사용자를 늘려 첫 병목을 찾아보세요.")}
-                </p>
-                <div className="row">
-                  {rec && (
-                    <button
-                      className="primary"
-                      disabled={busy}
-                      onClick={() => {
-                        save(state);
-                        change(rec.k, c.nodes[rec.k] + 1);
-                        show("compare");
-                      }}
-                    >
-                      적용하고 비교 <ArrowRight />
-                    </button>
-                  )}
-                  {old && (
-                    <button onClick={() => show("compare")}>
-                      <GitCompare />
-                      비교
-                    </button>
-                  )}
-                </div>
               </div>
             </div>
           </article>
@@ -636,7 +644,11 @@ function App() {
                 <details key={tr.kind + i} open={i === 0}>
                   <summary>
                     {tr.kind} ·{" "}
-                    {tr.failed ? "대기 2초 초과" : ns(tr.total * 1e6)}
+                    {tr.failed
+                      ? tr.kind === "연결 누락"
+                        ? "경로 없음"
+                        : "대기 2초 초과"
+                      : ns(tr.total * 1e6)}
                   </summary>
                   {tr.steps.map((s, j) => (
                     <div key={j}>
@@ -695,40 +707,150 @@ function App() {
               </p>
             </>
           )}
+          {page === "advice" && (
+            <div className="panel advice">
+              <strong>
+                {r.missing
+                  ? "요청 경로를 완성하세요"
+                  : rec
+                    ? rec.title
+                    : (r.stats[k]?.load || 0) >= 0.8
+                      ? "처리 용량 확인"
+                      : "현재 부하 안정적"}
+              </strong>
+              {r.missing ? (
+                <p>
+                  요청의 {fmt(r.missing)}%에 처리 경로가 없습니다. 사용자에서 웹
+                  서버와 저장소까지 읽기와 쓰기 경로를 연결하세요. 캐시 미스에는
+                  DB 연결이 필요합니다.
+                </p>
+              ) : (
+                <p>
+                  {names[k] || "유입 없음"} 부하가{" "}
+                  {fmt((r.stats[k]?.load || 0) * 100)}%입니다.{" "}
+                  {rec?.why ??
+                    ((r.stats[k]?.load || 0) >= 0.8
+                      ? "동시 처리 슬롯을 조정하세요."
+                      : "사용자를 늘려 첫 병목을 찾아보세요.")}
+                </p>
+              )}
+              <div className="row">
+                {rec && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      save(state);
+                      edit(
+                        insert(
+                          g,
+                          rec.k,
+                          true,
+                          g.items
+                            .filter((i) => i.kind === rec.k)
+                            .sort(
+                              (a, b) =>
+                                (r.instances[b.id]?.load || 0) -
+                                (r.instances[a.id]?.load || 0),
+                            )[0]?.id,
+                        ),
+                      );
+                      show("compare");
+                    }}
+                  >
+                    적용하고 비교 <ArrowRight />
+                  </button>
+                )}
+                {old && (
+                  <button onClick={() => show("compare")}>
+                    <GitCompare />
+                    비교
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {page === "add" && (
             <>
               <p>
-                수량을 바꾸면 바로 반영됩니다. 워커는 메시지 큐와 함께 동작하고
-                NoSQL은 데이터 요청의 절반을 담당합니다.
+                추가할 요소를 누르고 캔버스에서 연결하세요. 같은 종류의 서버도
+                각각 배치할 수 있습니다.
               </p>
-              {keys.map((id) => {
-                const I = icons[id];
-                return (
-                  <details key={id}>
-                    <summary>
-                      <I /> {names[id]} × {c.nodes[id]}
-                    </summary>
-                    {options(id)}
-                  </details>
-                );
-              })}
+              <div className="palette">
+                {keys.map((id) => {
+                  const I = icons[id],
+                    count = g.items.filter((i) => i.kind === id).length;
+                  return (
+                    <button
+                      key={id}
+                      disabled={count >= 16}
+                      onClick={() => {
+                        edit(insert(g, id));
+                        show("");
+                      }}
+                    >
+                      <I />
+                      {names[id]}
+                      <small>{count}개</small>
+                      <Plus />
+                    </button>
+                  );
+                })}
+              </div>
               <button
-                className="primary"
-                disabled={busy}
-                onClick={() => show("compare")}
+                className="blank"
+                onClick={() => {
+                  edit({
+                    items: g.items.filter((i) => i.kind === "user"),
+                    links: [],
+                  });
+                  show("");
+                }}
               >
-                변경 결과 비교
+                사용자만 남기고 새로 구성
               </button>
             </>
           )}
           {keys.includes(node) && (
             <>
               <p>
-                유입 {fmt(r.stats[node]?.calls || 0)} RPS · 부하{" "}
+                유형별 유입 {fmt(r.stats[node]?.calls || 0)} RPS · 부하{" "}
                 {fmt((r.stats[node]?.load || 0) * 100)}% · 평균 대기{" "}
                 {fmt(r.stats[node]?.wait || 0, 3)} ms
               </p>
+              <p>
+                선택한 요소 · {selected.slice(1)}　
+                {fmt(r.instances[selected]?.calls || 0)} RPS
+              </p>
               {options(node)}
+              <h3>연결 관리</h3>
+              {g.links
+                .filter((l) => [l.source, l.target].includes(selected))
+                .map((l) => (
+                  <div className="row line" key={l.source + l.target}>
+                    <span>
+                      {[l.source, l.target]
+                        .map(
+                          (id) =>
+                            names[g.items.find((i) => i.id === id)!.kind] +
+                            " · " +
+                            id.slice(1),
+                        )
+                        .join(" → ")}
+                    </span>
+                    <button
+                      onClick={() =>
+                        edit({ ...g, links: g.links.filter((e) => e !== l) })
+                      }
+                    >
+                      연결 삭제
+                    </button>
+                  </div>
+                ))}
+              <p>
+                파란 점에서 연결을 시작하세요. 같은 계층에서는 요청을 분산하고
+                읽기는 캐시, 쓰기는 메시지 큐를 우선합니다.
+              </p>
               {node === "db" && (
                 <>
                   {range("skew")}
@@ -738,7 +860,18 @@ function App() {
               {node === "cache" && range("hit")}
               {node === "cdn" && range("edge")}
               {node === "rep" && range("lag")}
-              <button onClick={() => show("trace")}>요청 추적</button>
+              <div className="row">
+                <button onClick={() => show("trace")}>요청 추적</button>
+                <button
+                  className="danger"
+                  onClick={() => {
+                    edit(remove(g, selected));
+                    show("");
+                  }}
+                >
+                  요소 삭제
+                </button>
+              </div>
             </>
           )}
           {page === "compare" && old && (
@@ -749,23 +882,20 @@ function App() {
                 <>
                   <p>
                     {keys
-                      .filter((id) => old.config.nodes[id] !== c.nodes[id])
+                      .filter((id) => previous![id] !== current[id])
                       .map(
                         (id) =>
-                          names[id] +
-                          " " +
-                          old.config.nodes[id] +
-                          " → " +
-                          c.nodes[id],
+                          names[id] + " " + previous![id] + " → " + current[id],
                       )
                       .join(" · ") || "설정 비교"}{" "}
                     / 유입 {fmt(old.result.rps)} → {fmt(r.rps)} RPS
                   </p>
                   {comparison}
                   <p>
-                    최대 부하 · {names[old.result.hot]}{" "}
-                    {fmt(old.result.stats[old.result.hot].load * 100)}% →{" "}
-                    {names[k]} {fmt(r.stats[k].load * 100)}%
+                    최대 부하 · {names[old.result.hot] || "유입 없음"}{" "}
+                    {fmt((old.result.stats[old.result.hot]?.load || 0) * 100)}%
+                    → {names[k] || "유입 없음"}{" "}
+                    {fmt((r.stats[k]?.load || 0) * 100)}%
                   </p>
                 </>
               )}

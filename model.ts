@@ -1,3 +1,4 @@
+import { diagram, router, type Diagram, type Kind } from "./topology.ts";
 export const labels = [
   "L1 캐시 참조",
   "분기 예측 실패",
@@ -79,7 +80,7 @@ export const initial = {
     worker: 8,
   },
 };
-export type Config = typeof initial;
+export type Config = typeof initial & { graph?: Diagram };
 export type Key = keyof Config["nodes"];
 export const presets = [
   ["게시판", {}],
@@ -101,6 +102,7 @@ export function preset(i: number): Config {
 export const traffic = (c: Config) =>
   c.daily ? (c.dau * c.requests * c.peak) / 86400 : c.users * c.rate;
 type Stage = {
+  instance?: string;
   id: string;
   name: string;
   ms: number;
@@ -118,8 +120,7 @@ export function simulate(c: Config, limit = 15000) {
   let seed = 42;
   const rand = () =>
     (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const n = c.nodes,
-    rps = traffic(c),
+  const rps = traffic(c),
     count = Math.max(1, Math.min(limit, Math.ceil(rps * 6))),
     weight = Math.max(1, (rps * 6) / count);
   const t = c.lat.map((v) => v / 1e6),
@@ -142,6 +143,11 @@ export function simulate(c: Config, limit = 15000) {
   const pools: Record<string, number[]> = {};
   const traces: Record<string, Trace> = {},
     results: number[] = [];
+  const g = diagram(c),
+    { out, root } = router(g);
+  const flows: Record<string, number> = {};
+  const instances: typeof stats = {};
+  let missing = 0;
   let failed = 0,
     stale = 0,
     completed = 0,
@@ -178,89 +184,132 @@ export function simulate(c: Config, limit = 15000) {
   for (let i = 0; i < count; i++) {
     seed = Math.imul(i + 1, 2654435761) >>> 0;
     const tr: Trace = { kind: "", steps: [], total: 0, failed: false };
-    let bg = false;
-    function add(id: string, ms: number, formula: string, name = names[id]) {
-      tr.steps.push({ id, ms, formula, name, wait: 0, async: bg });
+
+    let bg = false,
+      at = root;
+    function add(ms: number, formula: string, unit = at) {
+      const id = unit.kind === "user" ? "" : unit.kind;
+      const name = id
+        ? names[id] + " · " + unit.id.slice(1)
+        : "클라이언트 통신";
+      tr.steps.push({
+        id,
+        instance: unit.id,
+        ms,
+        formula,
+        name,
+        wait: 0,
+        async: bg,
+      });
     }
-    const far = rand() * 100 < c.remote && !c.region;
-    const asset = rand() * 100 < c.static,
+    const far = rand() * 100 < c.remote && !c.region,
+      asset = rand() * 100 < c.static,
       read = rand() * 100 < c.read;
-    const edge = asset && n.cdn && rand() * 100 < c.edge;
-    const cached = !asset && read && n.cache && rand() * 100 < c.hit;
-    const shard = rand() * 100 < c.skew ? 0 : Math.floor(rand() * n.db);
-    tr.kind = asset
-      ? edge
-        ? "CDN 적중"
-        : "정적 파일"
-      : read
-        ? cached
-          ? "Redis 적중"
-          : "DB 읽기"
-        : "쓰기";
-    add(
-      "",
-      (far && !edge ? t[12] : c.base) + transfer,
-      "왕복 지연 + 응답 전송",
-      "클라이언트 통신",
-    );
-    if (asset && n.cdn) add("cdn", mb * t[7] + t[6], "메모리 읽기 + 2 KB 전송");
-    if (!edge) {
-      if (asset && n.store)
-        add(
-          "store",
-          disk + t[8] + transfer,
-          "저장장치 읽기 + 내부 왕복 + 전송",
-        );
-      else {
-        if (n.lb) add("lb", t[6] + t[3] * 100, "2 KB 전송 + 잠금 100회");
-        add(
-          "web",
-          (n.app ? 0.2 : 1) * cpu + c.size * t[5],
-          (n.app ? "CPU 20%" : "CPU 100%") + " + 응답 압축",
-        );
-        if (n.app) add("app", cpu * 0.8 + t[8], "CPU 80% + 내부 왕복");
-        if (asset) add("web", disk, "로컬 파일 읽기");
-        else {
-          if (read && n.cache)
-            add(
-              "cache",
-              t[8] + (cached ? t[7] * mb + transfer : 0),
-              "내부 왕복 + 적중 시 메모리 읽기와 전송",
-            );
-          if (!cached) {
-            if (!read && n.mq) {
-              add("mq", t[8] + t[6], "내부 왕복 + 2 KB 발행");
-              bg = true;
-              add("worker", cpu, "CPU 100%");
-            }
-            if (n.nosql && i % 2 === 0)
-              add(
-                "nosql",
-                t[8] + transfer + t[7] * mb + t[14],
-                "내부 왕복 + 전송 + 메모리 + SSD 1회",
-              );
-            else {
-              const replica = read && n.rep;
-              if (replica && c.lag > 0) stale++;
-              add(
-                replica ? "rep" : "db",
-                t[8] + disk + transfer,
-                "내부 왕복 + 저장장치 I/O + 전송",
-                replica ? names.rep : "DB #" + (shard + 1),
-              );
-              if (!read && n.rep) {
-                bg = true;
-                add(
-                  "rep",
-                  (t[8] + disk + transfer) * n.rep,
-                  "모든 복제본 반영 비용",
-                );
-              }
+    const edgeHit = rand() * 100 < c.edge,
+      cacheHit = rand() * 100 < c.hit;
+    tr.kind = asset ? "정적 파일" : read ? "DB 읽기" : "쓰기";
+    add((far ? t[12] : c.base) + transfer, "왕복 지연 + 응답 전송");
+    let done = false;
+    while (!done) {
+      const paths = out[at.id];
+      const storage: Kind[] =
+        paths.nosql && i % 2 === 0 ? ["nosql", "db"] : ["db", "nosql"];
+      const priorities: Kind[] = asset
+        ? ["cdn", "store", "lb", "web", "app"]
+        : read
+          ? ["lb", "web", "app", "cache", "rep", ...storage, "cdn"]
+          : ["lb", "web", "app", "mq", "worker", ...storage, "cdn", "store"];
+      const kind = priorities.find((k) => paths[k]?.length);
+      if (!kind) {
+        if (asset && (at.kind === "web" || at.kind === "app")) {
+          add(disk, "로컬 파일 읽기");
+          break;
+        }
+        missing++;
+        failed++;
+        tr.failed = true;
+        tr.kind = "연결 누락";
+        traces["연결 누락"] ??= tr;
+        break;
+      }
+      const candidates = paths[kind]!;
+      const source = at.id;
+      at =
+        candidates[
+          kind === "db" && rand() * 100 < c.skew
+            ? 0
+            : Math.floor(rand() * candidates.length)
+        ];
+      const edge = source + "-" + at.id;
+      flows[edge] = (flows[edge] || 0) + rps / count;
+      switch (kind) {
+        case "cdn":
+          add(mb * t[7] + t[6], "메모리 읽기 + 2 KB 전송");
+          if (asset && edgeHit) {
+            done = true;
+            tr.kind = "CDN 적중";
+            tr.steps[0].ms = c.base + transfer;
+          }
+          break;
+        case "lb":
+          add(t[6] + t[3] * 100, "2 KB 전송 + 잠금 100회");
+          break;
+        case "web": {
+          const split = !!out[at.id].app;
+          add(
+            (split ? 0.2 : 1) * cpu + c.size * t[5],
+            (split ? "CPU 20%" : "CPU 100%") + " + 응답 압축",
+          );
+          break;
+        }
+        case "app":
+          add(cpu * 0.8 + t[8], "CPU 80% + 내부 왕복");
+          break;
+        case "cache":
+          add(
+            t[8] + (cacheHit ? t[7] * mb + transfer : 0),
+            "내부 왕복 + 적중 시 메모리 읽기와 전송",
+          );
+          if (cacheHit) {
+            done = true;
+            tr.kind = "Redis 적중";
+          }
+          break;
+        case "mq":
+          add(t[8] + t[6], "내부 왕복 + 2 KB 발행");
+          bg = true;
+          break;
+        case "worker":
+          add(cpu, "CPU 100%");
+          break;
+        case "store":
+          add(disk + t[8] + transfer, "저장장치 읽기 + 내부 왕복 + 전송");
+          done = true;
+          break;
+        case "nosql":
+          add(
+            t[8] + transfer + t[7] * mb + t[14],
+            "내부 왕복 + 전송 + 메모리 + SSD 1회",
+          );
+          done = true;
+          break;
+        case "rep":
+        case "db":
+          if (kind === "rep" && c.lag > 0) stale++;
+          add(t[8] + disk + transfer, "내부 왕복 + 저장장치 I/O + 전송");
+          if (!read) {
+            bg = true;
+            for (const rep of out[at.id].rep ?? []) {
+              const link = at.id + "-" + rep.id;
+              flows[link] = (flows[link] || 0) + rps / count;
+              add(t[8] + disk + transfer, "복제본 반영 비용", rep);
             }
           }
-        }
+          done = true;
+          break;
       }
     }
+    if (tr.failed) continue;
     push({ at: ((i + rand()) * 6000) / count, i: 0, tr });
   }
   while (heap.length) {
@@ -269,8 +318,8 @@ export function simulate(c: Config, limit = 15000) {
       s = tr.steps[e.i],
       key = s.id as Key;
     if (key) {
-      const pool = key === "db" ? s.name : key;
-      const lanes = key === "db" ? c.slots.db : n[key] * c.slots[key];
+      const pool = s.instance!;
+      const lanes = c.slots[key];
       const a = (pools[pool] ??= Array(lanes).fill(0));
       let j = 0;
       for (let k = 1; k < a.length; k++) if (a[k] < a[j]) j = k;
@@ -278,12 +327,14 @@ export function simulate(c: Config, limit = 15000) {
       st.calls += rps / count;
       s.wait = Math.max(0, a[j] - e.at);
       st.wait += s.wait;
-      const load = (stats[pool + "-work"] ??= {
+      const load = (instances[pool] ??= {
         calls: 0,
         load: 0,
         wait: 0,
         backlog: 0,
       });
+      load.calls += rps / count;
+      load.wait += s.wait;
       load.load += (s.ms * rps) / count / lanes / 1000;
       st.load = Math.max(st.load, load.load);
       if (s.wait > 2000 && !s.async) {
@@ -316,9 +367,9 @@ export function simulate(c: Config, limit = 15000) {
     }
   }
   for (const k of Object.keys(stats)) {
-    if (k.endsWith("-work")) delete stats[k];
-    else stats[k].wait /= (stats[k].calls * count) / rps;
+    stats[k].wait /= (stats[k].calls * count) / rps;
   }
+  for (const x of Object.values(instances)) x.wait /= (x.calls * count) / rps;
   results.sort((a, b) => a - b);
   const pct = (p: number) =>
     results[Math.max(0, Math.ceil(results.length * p) - 1)] ?? 0;
@@ -326,6 +377,9 @@ export function simulate(c: Config, limit = 15000) {
     (a, b) => stats[b].load - stats[a].load,
   )[0] as Key;
   return {
+    flows,
+    instances,
+    missing: (missing / count) * 100,
     stats,
     traces,
     rps,
