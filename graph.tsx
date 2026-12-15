@@ -449,7 +449,7 @@ export function Graph({
         fitView
         fitViewOptions={{ padding: vertical ? "4%" : "6%", maxZoom: 1.35 }}
         minZoom={0.06}
-        zoomOnScroll={false}
+        zoomOnScroll
       >
         <Background gap={20} size={0.9} color="#d9e0ea" />
         <Controls showInteractive={false} />
