@@ -871,3 +871,37 @@ summary {
     display: none;
   }
 }
+.canvas .cluster-frame .port,
+.canvas .box.bundle .port {
+  pointer-events: all !important;
+  opacity: 1;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: #fff;
+  border: 2px solid #305cba;
+  cursor: crosshair;
+  z-index: 8;
+}
+.canvas .cluster-frame .port.source,
+.canvas .box.bundle .port.source {
+  background: #2658c6;
+  border-color: white;
+  box-shadow: 0 0 0 1px #2658c6;
+}
+.canvas .port.ready,
+.canvas .port:hover,
+.canvas .box.bundle.eligible .port.target {
+  box-shadow: 0 0 0 6px #16c69338;
+  background: #36d7ad;
+  border-color: #078162;
+}
+.canvas .react-flow__node-cluster {
+  z-index: 1 !important;
+}
+.canvas .react-flow__node-box {
+  z-index: 2 !important;
+}
+.canvas .react-flow__edge-text {
+  cursor: pointer;
+}

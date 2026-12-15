@@ -44,6 +44,10 @@ export const icons: Record<string, typeof Users> = {
 
 import {
   diagram,
+  connect,
+  pairs,
+  clusterId,
+  type Link,
   valid,
   toggleGroup,
   type Diagram,
@@ -78,7 +82,7 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
       {d.k !== "user" && (
         <Handle
           type="target"
-          isConnectable={!d.group}
+          className={d.group ? "port" : ""}
           position={d.vertical ? Position.Top : Position.Left}
         />
       )}
@@ -123,7 +127,7 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
       {(d.group || !["store", "nosql", "rep"].includes(d.k)) && (
         <Handle
           type="source"
-          isConnectable={!d.group}
+          className={d.group ? "port" : ""}
           position={d.vertical ? Position.Bottom : Position.Right}
         />
       )}
@@ -154,6 +158,16 @@ function Cluster({ data }: { data: BoxNode["data"] }) {
   const f = data.frame!;
   return (
     <div className={"cluster-frame" + (f.db ? " database" : "")}>
+      <Handle
+        className={"port " + (data.target ? "ready" : "")}
+        type="target"
+        position={data.vertical ? Position.Top : Position.Left}
+      />
+      <Handle
+        className="port"
+        type="source"
+        position={data.vertical ? Position.Bottom : Position.Right}
+      />
       <div className="cluster-head">
         <Layers size={16} />
         <strong title={f.name}>{f.name}</strong>
@@ -202,6 +216,12 @@ export function Graph({
   const representative = (id: string) =>
     folded.find((b) => b.ids.includes(id))?.ids[0] ?? id;
   const grouped = (id: string) => folded.find((b) => b.ids[0] === id);
+  const endpoint = (id: string) => {
+    const b = grouped(id);
+    return b ? clusterId(b) : id;
+  };
+  const displayed = (id: string) =>
+    folded.find((b) => clusterId(b) === id)?.ids[0] ?? id;
   function renderNodes(): BoxNode[] {
     const children: BoxNode[] = g.items
       .filter((i) => representative(i.id) === i.id)
@@ -236,7 +256,7 @@ export function Graph({
               (c.daily ? c.dau : c.users).toLocaleString() +
               (c.daily ? " DAU" : "명"),
             vertical,
-            target: !b && !!from && valid(g, { source: from, target: id }),
+            target: !!from && valid(g, { source: from, target: endpoint(id) }),
           },
         };
       });
@@ -267,10 +287,11 @@ export function Graph({
         style: { width, height },
         dragHandle: ".cluster-head",
         selectable: false,
-        connectable: false,
+        connectable: true,
         ariaLabel: b.name,
         data: {
           ...members[0].data,
+          target: !!from && valid(g, { source: from, target: id }),
           frame: {
             name: b.name,
             count: b.ids.length,
@@ -292,7 +313,7 @@ export function Graph({
   }, [c, r, from, vertical]);
   const combined = new Map<
     string,
-    { id: string; source: string; target: string; keys: string[] }
+    { id: string; source: string; target: string; keys: string[]; route?: Link }
   >();
   for (const l of g.links) {
     const source = representative(l.source),
@@ -302,6 +323,18 @@ export function Graph({
     const entry = combined.get(id) ?? { id, source, target, keys: [] };
     entry.keys.push(l.source + "-" + l.target);
     combined.set(id, entry);
+  }
+  for (const route of g.routes ?? []) {
+    const source = displayed(route.source),
+      target = displayed(route.target),
+      id = "route-" + route.source + "-" + route.target;
+    combined.set(id, {
+      id,
+      source,
+      target,
+      route,
+      keys: pairs(g, route).map((p) => p.source + "-" + p.target),
+    });
   }
   const shown = new Set<string>();
   const edges = [...combined.values()].map((e) => {
@@ -326,8 +359,8 @@ export function Graph({
     const a = g.items.find((v) => v.id === e.source)!,
       b = g.items.find((v) => v.id === e.target)!;
     const sync =
-      a.kind === "db" &&
-      b.kind === "rep" &&
+      a?.kind === "db" &&
+      b?.kind === "rep" &&
       !grouped(a.id) &&
       !grouped(b.id) &&
       a.y > b.y &&
@@ -337,11 +370,18 @@ export function Graph({
       ...(sync ? { sourceHandle: "sync", targetHandle: "sync" } : {}),
       rate,
       ops,
-      label: repeated && del !== e.id ? "" : label,
+      label: e.route
+        ? label || "자동 분산"
+        : repeated && del !== e.id
+          ? ""
+          : label,
       labelStyle: { fill: color, fontSize: 12, fontWeight: 650 },
       labelBgStyle: { fill: "#fbfcfe" },
       animated: run && !!rate,
-      style: { stroke: color, strokeWidth: del === e.id ? 3 : 1.7 },
+      style: {
+        stroke: color,
+        strokeWidth: del === e.id ? 3.5 : e.route ? 2.8 : 1.7,
+      },
       interactionWidth: 25,
       markerEnd: { type: MarkerType.ArrowClosed, color },
     };
@@ -390,17 +430,20 @@ export function Graph({
         }}
         onConnectStart={(_, p) => {
           select("");
-          if (p.handleType === "source") start(p.nodeId ?? "");
+          if (p.handleType === "source") start(endpoint(p.nodeId ?? ""));
         }}
         onConnectEnd={() => start("")}
-        isValidConnection={(l) => valid(g, l)}
-        onConnect={(l) => {
-          if (valid(g, l))
-            edit({
-              ...g,
-              links: [...g.links, { source: l.source, target: l.target }],
-            });
-        }}
+        isValidConnection={(l) =>
+          valid(g, { source: endpoint(l.source), target: endpoint(l.target) })
+        }
+        onConnect={(l) =>
+          edit(
+            connect(g, {
+              source: endpoint(l.source),
+              target: endpoint(l.target),
+            }),
+          )
+        }
         onEdgeClick={(_, e) => select(e.id)}
         onPaneClick={() => select("")}
         fitView
@@ -416,7 +459,19 @@ export function Graph({
           <small>
             {chosen.ops ? chosen.ops + " /s" : chosen.rate.toFixed(1) + " RPS"}
           </small>
-          {grouped(chosen.source) || grouped(chosen.target) ? (
+          {chosen.route ? (
+            <button
+              onClick={() => {
+                edit({
+                  ...g,
+                  routes: g.routes?.filter((l) => l !== chosen.route),
+                });
+                select("");
+              }}
+            >
+              클러스터 연결 삭제
+            </button>
+          ) : grouped(chosen.source) || grouped(chosen.target) ? (
             <button
               onClick={() => {
                 edit(

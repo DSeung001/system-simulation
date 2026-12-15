@@ -4,7 +4,12 @@ export type Point = { x: number; y: number };
 export type Item = Point & { id: string; kind: Kind };
 export type Link = { source: string; target: string };
 export type Bundle = { name: string; ids: string[]; folded: boolean };
-export type Diagram = { groups?: Bundle[]; items: Item[]; links: Link[] };
+export type Diagram = {
+  routes?: Link[];
+  groups?: Bundle[];
+  items: Item[];
+  links: Link[];
+};
 const destinations: Record<Kind, Kind[]> = {
   user: ["cdn", "lb", "web", "app", "store"],
   cdn: ["lb", "web", "app", "store"],
@@ -21,7 +26,43 @@ const destinations: Record<Kind, Kind[]> = {
 };
 export const accepts = (from: Kind, to: Kind) =>
   destinations[from]?.includes(to);
+export const clusterId = (b: Bundle) => "frame-" + b.ids[0];
+export function endpoints(g: Diagram, id: string) {
+  const group = g.groups?.find((b) => clusterId(b) === id);
+  return g.items.filter((v) =>
+    group ? group.ids.includes(v.id) : v.id === id,
+  );
+}
+export function pairs(g: Diagram, l: Link): Link[] {
+  const a = endpoints(g, l.source),
+    b = endpoints(g, l.target);
+  if (a.some((v) => b.includes(v))) return [];
+  return a.flatMap((v) =>
+    b
+      .filter((w) => accepts(v.kind, w.kind))
+      .map((w) => ({ source: v.id, target: w.id })),
+  );
+}
+const key = (l: Link) => l.source + "-" + l.target;
+export const logical = (l: Link) =>
+  l.source.startsWith("frame-") || l.target.startsWith("frame-");
+export function resolved(g: Diagram) {
+  const all = [...g.links, ...(g.routes ?? []).flatMap((l) => pairs(g, l))];
+  return [...new Map(all.map((l) => [key(l), l])).values()];
+}
 export function valid(g: Diagram, l: Link) {
+  if (logical(l)) {
+    const candidates = pairs(g, l);
+    if (!candidates.length) return false;
+    const taken = new Set(g.routes?.flatMap((e) => pairs(g, e).map(key)));
+    return candidates.every((p) => !taken.has(key(p)));
+  }
+  return (
+    direct(g, l) &&
+    !g.routes?.some((e) => pairs(g, e).some((v) => key(v) === key(l)))
+  );
+}
+function direct(g: Diagram, l: Link) {
   const a = g.items.find((v) => v.id === l.source),
     b = g.items.find((v) => v.id === l.target);
   return (
@@ -76,7 +117,19 @@ export function validateDiagram(g: Diagram) {
       }
     }
   }
-  const check = { items: g.items, links: [] as Link[] };
+  const check: Diagram = {
+    items: g.items,
+    groups: g.groups,
+    links: [],
+    routes: [],
+  };
+  if (g.routes !== undefined) {
+    if (!Array.isArray(g.routes) || g.routes.length > 5000) throw Error();
+    for (const l of g.routes) {
+      if (!logical(l) || !valid(check, l)) throw Error();
+      check.routes!.push(l);
+    }
+  }
   for (const l of g.links) {
     if (!valid(check, l)) throw Error();
     check.links.push(l);
@@ -142,7 +195,14 @@ export function diagram(c: Config): Diagram {
         .map((v) => v.id),
       folded: false,
     });
-  return { items, links, groups };
+  let g: Diagram = { items, links, groups };
+  if (n.rep && n.web > 1 && !n.app && !n.cache && !n.mq) {
+    const webId = clusterId(groups[0]);
+    if (n.lb)
+      for (const v of lb) g = connect(g, { source: v.id, target: webId });
+    g = connect(g, { source: webId, target: clusterId(groups[1]) });
+  }
+  return g;
 }
 export function configure(c: Config, g: Diagram): Config {
   const nodes = { ...c.nodes };
@@ -151,13 +211,13 @@ export function configure(c: Config, g: Diagram): Config {
   return { ...c, nodes, graph: g };
 }
 export function remove(g: Diagram, id: string): Diagram {
-  return {
+  return regroup(g, {
     groups: g.groups
       ?.map((b) => ({ ...b, ids: b.ids.filter((i) => i !== id) }))
       .filter((b) => b.ids.length > 1),
     items: g.items.filter((v) => v.id !== id),
     links: g.links.filter((l) => l.source !== id && l.target !== id),
-  };
+  });
 }
 export function insert(
   g: Diagram,
@@ -207,7 +267,7 @@ export function insert(
       link(root.id, id);
       for (const e of g.links) if (e.source === root.id) link(id, e.target);
     } else if (kind === "cache" || kind === "rep") {
-      for (const e of g.links) {
+      for (const e of resolved(g)) {
         const db = g.items.find((v) => v.id === e.target);
         if (db?.kind === "db" || (kind === "cache" && db?.kind === "nosql")) {
           link(e.source, id);
@@ -226,7 +286,7 @@ export function router(g: Diagram) {
   const index = new Map(g.items.map((v) => [v.id, v]));
   const out: Record<string, Partial<Record<Kind, Item[]>>> = {};
   for (const v of g.items) out[v.id] = {};
-  for (const l of g.links) {
+  for (const l of resolved(g)) {
     const v = index.get(l.target)!;
     (out[l.source][v.kind] ??= []).push(v);
   }
@@ -294,4 +354,64 @@ export function toggleGroup(g: Diagram, id: string) {
       b.ids.includes(id) ? { ...b, folded: !b.folded } : b,
     ),
   };
+}
+function syncReplicas(g: Diagram) {
+  const next = { ...g, links: [...g.links] };
+  for (const b of g.groups ?? []) {
+    if (!g.routes?.some((l) => l.target === clusterId(b))) continue;
+    const members = endpoints(g, clusterId(b));
+    const db = members.filter((v) => v.kind === "db");
+    if (!db.length) continue;
+    const replicas = members.filter((v) => v.kind === "rep");
+    for (const [i, rep] of replicas.entries()) {
+      if (
+        !next.links.some(
+          (l) =>
+            l.target === rep.id &&
+            g.items.some((v) => v.kind === "db" && v.id === l.source),
+        )
+      ) {
+        next.links.push({ source: db[i % db.length].id, target: rep.id });
+      }
+    }
+  }
+  return next;
+}
+export function connect(g: Diagram, l: Link): Diagram {
+  if (!valid(g, l)) return g;
+  if (!logical(l)) return { ...g, links: [...g.links, l] };
+  const covered = new Set(pairs(g, l).map(key));
+  return syncReplicas({
+    ...g,
+    links: g.links.filter((e) => !covered.has(key(e))),
+    routes: [...(g.routes ?? []), l],
+  });
+}
+// Rebind a cluster after editing membership. Dissolving a frame keeps its surviving physical links.
+export function regroup(
+  before: Diagram,
+  after: Diagram,
+  replacement?: { old: Bundle; next: Bundle },
+): Diagram {
+  if (!before.routes?.length) return after;
+  let next: Diagram = { ...after, routes: [], links: [...after.links] };
+  function rebind(id: string) {
+    const b = before.groups?.find((b) => clusterId(b) === id);
+    if (!b) return id;
+    const match =
+      replacement?.old === b
+        ? replacement.next
+        : after.groups?.find((v) => v.ids.some((i) => b.ids.includes(i)));
+    return match ? clusterId(match) : undefined;
+  }
+  for (const route of before.routes) {
+    const source = rebind(route.source),
+      target = rebind(route.target);
+    if (source && target && valid(next, { source, target }))
+      next = connect(next, { source, target });
+    else
+      for (const p of pairs(before, route))
+        if (valid(next, p)) next.links.push(p);
+  }
+  return next;
 }

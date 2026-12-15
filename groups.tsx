@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { names, type Key } from "./model.ts";
-import { bundleBySize, toggleGroup, type Diagram } from "./topology.ts";
+import {
+  regroup,
+  clusterId,
+  bundleBySize,
+  toggleGroup,
+  type Diagram,
+} from "./topology.ts";
 export function GroupEditor({
   g,
   apply,
@@ -27,7 +33,9 @@ export function GroupEditor({
     <>
       <p>
         클러스터 안에는 개별 서버와 연결이 표시됩니다. 이름을 끌어 함께
-        이동하고, − 버튼으로 접을 수 있습니다.
+        이동하고, − 버튼으로 접을 수 있습니다. 테두리의 사각 포트끼리 연결하면
+        호환되는 서버에 자동으로 분산됩니다. 기존 개별 연결은 해당 구간에서
+        하나로 통합됩니다.
       </p>
       {groups.map((b, i) => (
         <div key={i} className="row line">
@@ -48,13 +56,40 @@ export function GroupEditor({
           </button>
           <button
             onClick={() =>
-              apply({ ...g, groups: groups.filter((v) => v !== b) })
+              apply(regroup(g, { ...g, groups: groups.filter((v) => v !== b) }))
             }
           >
             해제
           </button>
         </div>
       ))}
+      {g.routes?.length ? (
+        <>
+          <h3>자동 분산 연결</h3>
+          {g.routes.map((l) => (
+            <div className="row line" key={l.source + l.target}>
+              <span>
+                {[l.source, l.target]
+                  .map(
+                    (id) =>
+                      groups.find((b) => clusterId(b) === id)?.name ??
+                      names[g.items.find((i) => i.id === id)!.kind] +
+                        " · " +
+                        id.slice(1),
+                  )
+                  .join(" → ")}
+              </span>
+              <button
+                onClick={() =>
+                  apply({ ...g, routes: g.routes?.filter((v) => v !== l) })
+                }
+              >
+                연결 삭제
+              </button>
+            </div>
+          ))}
+        </>
+      ) : null}
       {free.length >= 2 && (
         <>
           <h3>{editing === -1 ? "클러스터 만들기" : "클러스터 편집"}</h3>
@@ -86,19 +121,23 @@ export function GroupEditor({
           <button
             className="primary"
             disabled={ids.length < 2}
-            onClick={() =>
-              apply({
-                ...g,
-                groups: [
-                  ...groups.filter((_, i) => i !== editing),
+            onClick={() => {
+              const b = {
+                ids,
+                name: name.trim() || "클러스터 " + (groups.length + 1),
+                folded: false,
+              };
+              apply(
+                regroup(
+                  g,
                   {
-                    ids,
-                    name: name.trim() || "클러스터 " + (groups.length + 1),
-                    folded: false,
+                    ...g,
+                    groups: [...groups.filter((_, i) => i !== editing), b],
                   },
-                ],
-              })
-            }
+                  editing < 0 ? undefined : { old: groups[editing], next: b },
+                ),
+              );
+            }}
           >
             {editing === -1 ? "클러스터 생성" : "변경 저장"} · {ids.length}대
           </button>

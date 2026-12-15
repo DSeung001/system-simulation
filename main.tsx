@@ -1,5 +1,5 @@
 import { GroupEditor } from "./groups.tsx";
-import { attachReplica } from "./topology.ts";
+import { attachReplica, pairs } from "./topology.ts";
 import {
   diagram,
   insert,
@@ -524,7 +524,7 @@ function App() {
                 <small className="guide">
                   {r.missing > 0
                     ? "경로 누락 " + fmt(r.missing) + "% · 연결을 확인하세요"
-                    : "클러스터 이름을 끌면 함께 이동합니다. 파란 점을 빈 점으로 끌어 연결하세요."}
+                    : "사각 포트는 클러스터, 원형 포트는 개별 서버입니다. 파란 포트를 빈 포트로 끌어 연결하세요."}
                 </small>
                 <span>● 정상</span>
                 <span>● 주의 ≥ 80%</span>
@@ -873,6 +873,27 @@ function App() {
               )}
               {options(node)}
               <h3>연결 관리</h3>
+              {g.routes?.map((l) => {
+                const links = pairs(g, l).filter(
+                  (v) => v.source === selected || v.target === selected,
+                );
+                return links.length ? (
+                  <div className="row line" key={l.source + l.target}>
+                    <span>
+                      자동 분산 · {links.length}개 경로{" "}
+                      <small>
+                        {operationText(
+                          r,
+                          links.map((v) => v.source + "-" + v.target),
+                        )}
+                      </small>
+                    </span>
+                    <button onClick={() => show("groups")}>
+                      클러스터 설정
+                    </button>
+                  </div>
+                ) : null;
+              })}
               {g.links
                 .filter((l) => [l.source, l.target].includes(selected))
                 .map((l) => (
