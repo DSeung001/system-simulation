@@ -114,6 +114,7 @@ export function diagram(c: Config): Diagram {
     add("store", n.cdn ? cdn : root, -(n.web + 1) * 85);
     x = before;
   }
+  if (n.web > 1) x += 60;
   const web = add("web", n.lb ? lb : front);
   const origin = n.app ? add("app", web) : web;
   const cache = add("cache", origin, -115);
@@ -121,11 +122,27 @@ export function diagram(c: Config): Diagram {
   const writers = n.mq ? add("worker", mq, 155) : origin;
   const readers = n.cache ? cache : origin;
   const dbSources = [...new Set([...writers, ...readers])];
+  if (n.web > 1) x += 155;
   const db = add("db", dbSources, n.rep ? 100 : 0);
   if (n.rep) x -= 245;
   add("rep", [...readers, ...db], -100 - 75 * (n.rep + n.db - 2));
   add("nosql", dbSources, 120);
-  return { items, links };
+  const groups: Bundle[] = [];
+  if (web.length > 1)
+    groups.push({
+      name: "웹 서버 클러스터",
+      ids: web.map((v) => v.id),
+      folded: false,
+    });
+  if (n.rep)
+    groups.push({
+      name: "DB 클러스터",
+      ids: items
+        .filter((v) => v.kind === "db" || v.kind === "rep")
+        .map((v) => v.id),
+      folded: false,
+    });
+  return { items, links, groups };
 }
 export function configure(c: Config, g: Diagram): Config {
   const nodes = { ...c.nodes };
@@ -178,6 +195,9 @@ export function insert(
   }
   if (auto) {
     if (copy) {
+      next.groups = g.groups?.map((b) =>
+        b.ids.includes(copy.id) ? { ...b, ids: [...b.ids, id] } : b,
+      );
       for (const l of g.links) {
         if (l.source === copy.id) link(id, l.target);
         if (l.target === copy.id) link(l.source, id);
@@ -226,6 +246,15 @@ export function attachReplica(g: Diagram, primary: string): Diagram {
     )
   )
     rep.y -= 160;
+  const owner = g.groups?.find((b) => b.ids.includes(primary));
+  next.groups = owner
+    ? g.groups?.map((b) =>
+        b === owner ? { ...b, ids: [...b.ids, rep.id] } : b,
+      )
+    : [
+        ...(g.groups ?? []),
+        { name: "DB 클러스터", ids: [primary, rep.id], folded: false },
+      ];
   next.links.push({ source: primary, target: rep.id });
   for (const l of g.links)
     if (
@@ -248,10 +277,15 @@ export function bundleBySize(
     groups.push({
       name: title + " " + (i / size + 1),
       ids: free.slice(i, i + size).map((v) => v.id),
-      folded: true,
+      folded: false,
     });
   }
-  return { ...g, groups };
+  // Leave space for the next frame's title when partitioning a column.
+  const items = g.items.map((v) => {
+    const i = free.indexOf(v);
+    return i < size ? v : { ...v, y: v.y + Math.floor(i / size) * 90 };
+  });
+  return { ...g, items, groups };
 }
 export function toggleGroup(g: Diagram, id: string) {
   return {

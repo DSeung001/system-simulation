@@ -813,3 +813,61 @@ summary {
 .box.bundle.db-card {
   height: 132px;
 }
+.cluster-frame {
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed #7c9ed9;
+  border-radius: 14px;
+  background: rgba(55, 109, 218, 0.047);
+  color: #265194;
+  pointer-events: none;
+}
+.cluster-frame.database {
+  border-color: #738ec1;
+  background: rgba(97, 85, 188, 0.05);
+  color: #5745a0;
+}
+.cluster-head {
+  height: 38px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: grab;
+  pointer-events: auto;
+}
+.cluster-head strong {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cluster-head span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cluster-head button {
+  border: 1px solid #ced8ea;
+  color: inherit;
+  padding: 0;
+  width: 21px;
+  height: 21px;
+  min-height: 0;
+  font: 16px Arial;
+}
+.canvas .react-flow__node-cluster {
+  pointer-events: none !important;
+}
+@media (max-width: 600px) {
+  .map .bar {
+    gap: 4px;
+  }
+  .map .bar button {
+    font-size: 11px;
+    padding: 0 5px;
+  }
+  .map .bar button:not(.icon) svg {
+    display: none;
+  }
+}

@@ -1,11 +1,4 @@
-import {
-  bundleBySize,
-  configure,
-  diagram,
-  router,
-  type Diagram,
-  type Kind,
-} from "./topology.ts";
+import { diagram, router, type Diagram, type Kind } from "./topology.ts";
 export const labels = [
   "L1 캐시 참조",
   "분기 예측 실패",
@@ -107,9 +100,7 @@ export function preset(i: number): Config {
     ...p,
     nodes: { ...initial.nodes, ...("nodes" in p ? p.nodes : {}) },
   };
-  return presets[i][0] === "주·부 DB"
-    ? configure(config, bundleBySize(diagram(config), "web", 3, "웹 서버"))
-    : config;
+  return config;
 }
 export const traffic = (c: Config) =>
   c.daily ? (c.dau * c.requests * c.peak) / 86400 : c.users * c.rate;

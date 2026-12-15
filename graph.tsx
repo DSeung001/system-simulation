@@ -59,7 +59,7 @@ type BoxNode = Node<{
   vertical: boolean;
   active: boolean;
   group?: string;
-  tag?: string;
+  frame?: { name: string; count: number; db: boolean; collapse: () => void };
   ops: string;
 }>;
 function Box({ data: d }: { data: BoxNode["data"] }) {
@@ -107,7 +107,7 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
         {d.suffix}
       </strong>
       {d.ops && <small className="op">{d.ops}</small>}
-      {d.tag && <small className="tag">{d.tag}</small>}
+
       {d.k === "user" ? (
         <span>{d.users}</span>
       ) : (
@@ -150,7 +150,27 @@ export function operationText(r: Result, ids: string[]) {
     )
     .join(" · ");
 }
-const types = { box: Box };
+function Cluster({ data }: { data: BoxNode["data"] }) {
+  const f = data.frame!;
+  return (
+    <div className={"cluster-frame" + (f.db ? " database" : "")}>
+      <div className="cluster-head">
+        <Layers size={16} />
+        <strong title={f.name}>{f.name}</strong>
+        <span>{f.count}대</span>
+        <button
+          type="button"
+          className="nodrag"
+          title={f.name + " 접기"}
+          onClick={f.collapse}
+        >
+          −
+        </button>
+      </div>
+    </div>
+  );
+}
+const types = { box: Box, cluster: Cluster };
 export function Graph({
   c,
   r,
@@ -183,12 +203,12 @@ export function Graph({
     folded.find((b) => b.ids.includes(id))?.ids[0] ?? id;
   const grouped = (id: string) => folded.find((b) => b.ids[0] === id);
   function renderNodes(): BoxNode[] {
-    return g.items
+    const children: BoxNode[] = g.items
       .filter((i) => representative(i.id) === i.id)
       .map(({ id, kind: k, x, y }) => {
         const b = grouped(id),
           members = b?.ids ?? [id];
-        const tag = groups.find((v) => !v.folded && v.ids.includes(id))?.name;
+
         const ops = operationText(r, members);
         return {
           id,
@@ -198,7 +218,6 @@ export function Graph({
           data: {
             k,
             group: b?.name,
-            tag,
             ops: ops
               ? ops + " /s"
               : k === "rep"
@@ -221,6 +240,51 @@ export function Graph({
           },
         };
       });
+    const frames: BoxNode[] = [];
+    for (const b of groups) {
+      if (b.folded) continue;
+      const members = children.filter((n) => b.ids.includes(n.id));
+      if (members.length < 2) continue;
+      const id = "frame-" + b.ids[0];
+      const x = Math.min(...members.map((n) => n.position.x)) - 20;
+      const y = Math.min(...members.map((n) => n.position.y)) - 54;
+      const width =
+        Math.max(
+          ...members.map((n) => n.position.x + (n.data.ops ? 168 : 158)),
+        ) +
+        20 -
+        x;
+      const height =
+        Math.max(
+          ...members.map((n) => n.position.y + (n.data.ops ? 124 : 112)),
+        ) +
+        20 -
+        y;
+      frames.push({
+        id,
+        type: "cluster",
+        position: { x, y },
+        style: { width, height },
+        dragHandle: ".cluster-head",
+        selectable: false,
+        connectable: false,
+        ariaLabel: b.name,
+        data: {
+          ...members[0].data,
+          frame: {
+            name: b.name,
+            count: b.ids.length,
+            db: members.every((n) => ["db", "rep"].includes(n.data.k)),
+            collapse: () => edit(toggleGroup(g, b.ids[0]), true),
+          },
+        },
+      });
+      for (const child of members) {
+        child.parentId = id;
+        child.position = { x: child.position.x - x, y: child.position.y - y };
+      }
+    }
+    return [...frames, ...children];
   }
   const [nodes, setNodes, onNodesChange] = useNodesState(renderNodes());
   useEffect(() => {
@@ -239,6 +303,7 @@ export function Graph({
     entry.keys.push(l.source + "-" + l.target);
     combined.set(id, entry);
   }
+  const shown = new Set<string>();
   const edges = [...combined.values()].map((e) => {
     const ops = operationText(r, e.keys);
     const rate = e.keys.reduce((v, k) => v + (r.flows[k] || 0), 0);
@@ -246,6 +311,8 @@ export function Graph({
       .split(" · ")
       .map((v) => v.split(" ")[0])
       .join("·");
+    const repeated = shown.has(e.target + label);
+    shown.add(e.target + label);
     const color =
       del === e.id
         ? "#dd483c"
@@ -270,7 +337,7 @@ export function Graph({
       ...(sync ? { sourceHandle: "sync", targetHandle: "sync" } : {}),
       rate,
       ops,
-      label,
+      label: repeated && del !== e.id ? "" : label,
       labelStyle: { fill: color, fontSize: 12, fontWeight: 650 },
       labelBgStyle: { fill: "#fbfcfe" },
       animated: run && !!rate,
@@ -294,6 +361,7 @@ export function Graph({
         onNodeClick={(ev, node) => {
           if ((ev.target as Element).closest(".react-flow__handle")) return;
           select("");
+          if (node.type === "cluster") return;
           if (grouped(node.id)) {
             edit(toggleGroup(g, node.id), true);
             return;
@@ -301,15 +369,18 @@ export function Graph({
           open(g.items.find((i) => i.id === node.id)!);
         }}
         onNodeDragStop={(_, node) => {
-          const a = g.items.find((i) => i.id === node.id)!;
-          const dx =
-              (vertical ? node.position.y / 0.71 : node.position.x) - a.x,
-            dy = (vertical ? node.position.x / 1.18 : node.position.y) - a.y;
+          const original = renderNodes().find((n) => n.id === node.id);
+          if (!original) return;
+          const shiftX = node.position.x - original.position.x,
+            shiftY = node.position.y - original.position.y;
+          const dx = vertical ? shiftY / 0.71 : shiftX,
+            dy = vertical ? shiftX / 1.18 : shiftY;
+          const ids = groups.find((b) => "frame-" + b.ids[0] === node.id)?.ids;
           edit(
             {
               ...g,
               items: g.items.map((i) =>
-                representative(i.id) === node.id
+                (ids ? ids.includes(i.id) : representative(i.id) === node.id)
                   ? { ...i, x: i.x + dx, y: i.y + dy }
                   : i,
               ),
@@ -333,7 +404,7 @@ export function Graph({
         onEdgeClick={(_, e) => select(e.id)}
         onPaneClick={() => select("")}
         fitView
-        fitViewOptions={{ padding: vertical ? "4%" : "10%", maxZoom: 1.35 }}
+        fitViewOptions={{ padding: vertical ? "4%" : "6%", maxZoom: 1.35 }}
         minZoom={0.06}
         zoomOnScroll={false}
       >

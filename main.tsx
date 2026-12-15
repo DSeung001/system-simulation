@@ -362,7 +362,7 @@ function App() {
   ] as const;
   const title: Record<string, string> = {
     ...names,
-    groups: "묶음 설정",
+    groups: "클러스터 설정",
     user: "트래픽 상세 설정",
     book: "지연 시간 사전",
     trace: "요청 추적",
@@ -482,9 +482,9 @@ function App() {
                   <Plus />
                   요소 추가
                 </button>
-                <button title="묶음 설정" onClick={() => show("groups")}>
+                <button title="클러스터 설정" onClick={() => show("groups")}>
                   <Group />
-                  묶음{g.groups?.length ? " " + g.groups.length : ""}
+                  클러스터{g.groups?.length ? " " + g.groups.length : ""}
                 </button>
                 <button
                   className="primary"
@@ -524,7 +524,7 @@ function App() {
                 <small className="guide">
                   {r.missing > 0
                     ? "경로 누락 " + fmt(r.missing) + "% · 연결을 확인하세요"
-                    : "카드를 옮기거나 파란 점을 다른 요소의 빈 점으로 드래그하세요. 선을 눌러 연결을 삭제할 수 있습니다."}
+                    : "클러스터 이름을 끌면 함께 이동합니다. 파란 점을 빈 점으로 끌어 연결하세요."}
                 </small>
                 <span>● 정상</span>
                 <span>● 주의 ≥ 80%</span>

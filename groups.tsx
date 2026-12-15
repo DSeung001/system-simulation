@@ -11,9 +11,12 @@ export function GroupEditor({
   const [ids, pick] = useState<string[]>([]),
     [name, title] = useState(""),
     [size, count] = useState(2);
+  const [editing, select] = useState(-1);
   const groups = g.groups ?? [];
   const free = g.items.filter(
-    (i) => i.kind !== "user" && !groups.some((b) => b.ids.includes(i.id)),
+    (i) =>
+      i.kind !== "user" &&
+      !groups.some((b, index) => index !== editing && b.ids.includes(i.id)),
   );
   const types = [...new Set(free.map((v) => v.kind as Key))].filter(
     (k) => free.filter((i) => i.kind === k).length >= 2,
@@ -23,14 +26,23 @@ export function GroupEditor({
   return (
     <>
       <p>
-        접힌 묶음에는 가장 높은 부하와 DB 작업 합계를 표시합니다. 묶음을 누르면
-        개별 서버가 펼쳐집니다.
+        클러스터 안에는 개별 서버와 연결이 표시됩니다. 이름을 끌어 함께
+        이동하고, − 버튼으로 접을 수 있습니다.
       </p>
       {groups.map((b, i) => (
         <div key={i} className="row line">
           <strong>
             {b.name} · {b.ids.length}대
           </strong>
+          <button
+            onClick={() => {
+              select(i);
+              pick(b.ids);
+              title(b.name);
+            }}
+          >
+            편집
+          </button>
           <button onClick={() => apply(toggleGroup(g, b.ids[0]))}>
             {b.folded ? "펼치기" : "접기"}
           </button>
@@ -45,10 +57,10 @@ export function GroupEditor({
       ))}
       {free.length >= 2 && (
         <>
-          <h3>직접 묶기</h3>
+          <h3>{editing === -1 ? "클러스터 만들기" : "클러스터 편집"}</h3>
           <input
             type="text"
-            placeholder="묶음 이름 (예: 주문 DB)"
+            placeholder="클러스터 이름 (예: 주문 DB)"
             maxLength={24}
             value={name}
             onChange={(e) => title(e.target.value)}
@@ -78,23 +90,23 @@ export function GroupEditor({
               apply({
                 ...g,
                 groups: [
-                  ...groups,
+                  ...groups.filter((_, i) => i !== editing),
                   {
                     ids,
-                    name: name.trim() || "묶음 " + (groups.length + 1),
-                    folded: true,
+                    name: name.trim() || "클러스터 " + (groups.length + 1),
+                    folded: false,
                   },
                 ],
               })
             }
           >
-            선택한 {ids.length}대 묶기
+            {editing === -1 ? "클러스터 생성" : "변경 저장"} · {ids.length}대
           </button>
         </>
       )}
-      {active && (
+      {active && editing === -1 && (
         <>
-          <h3>종류별 자동 묶기</h3>
+          <h3>종류별 자동 구성</h3>
           <div className="row auto">
             <select
               aria-label="대상 종류"
@@ -108,7 +120,7 @@ export function GroupEditor({
               ))}
             </select>
             <select
-              aria-label="묶음 단위"
+              aria-label="클러스터 단위"
               value={size}
               onChange={(e) => count(+e.target.value)}
             >
@@ -120,10 +132,12 @@ export function GroupEditor({
             </select>
             <button
               onClick={() =>
-                apply(bundleBySize(g, active, size, names[active]))
+                apply(
+                  bundleBySize(g, active, size, names[active] + " 클러스터"),
+                )
               }
             >
-              자동 묶기
+              자동 구성
             </button>
           </div>
           <p>
