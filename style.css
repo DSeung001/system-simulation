@@ -812,8 +812,8 @@ summary {
     gap: 4px;
   }
 }
-.box .react-flow__handle.sync {
-  pointer-events: none;
+.sandbox .react-flow__handle.edge-anchor {
+  pointer-events: none !important;
   opacity: 0;
   width: 1px;
   height: 1px;

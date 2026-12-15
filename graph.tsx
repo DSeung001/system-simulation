@@ -66,6 +66,23 @@ type BoxNode = Node<{
   frame?: { name: string; count: number; db: boolean; collapse: () => void };
   ops: string;
 }>;
+const sides = [Position.Left, Position.Right, Position.Top, Position.Bottom];
+
+function EdgeAnchors() {
+  return sides.flatMap((position) =>
+    (["source", "target"] as const).map((type) => (
+      <Handle
+        key={type + position}
+        id={"edge-" + position}
+        type={type}
+        position={position}
+        isConnectable={false}
+        className="edge-anchor"
+      />
+    )),
+  );
+}
+
 function Box({ data: d }: { data: BoxNode["data"] }) {
   const Icon = d.group ? Layers : icons[d.k],
     status = d.load >= 1 ? "red" : d.load >= 0.8 ? "orange" : "";
@@ -86,23 +103,7 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
           position={d.vertical ? Position.Top : Position.Left}
         />
       )}
-      {(d.k === "db" || d.k === "rep") && !d.group && (
-        <Handle
-          type={d.k === "db" ? "source" : "target"}
-          id="sync"
-          className="sync"
-          isConnectable={false}
-          position={
-            d.k === "db"
-              ? d.vertical
-                ? Position.Left
-                : Position.Top
-              : d.vertical
-                ? Position.Right
-                : Position.Bottom
-          }
-        />
-      )}
+      <EdgeAnchors />
       <div className="glyph">
         <Icon />
       </div>
@@ -158,6 +159,7 @@ function Cluster({ data }: { data: BoxNode["data"] }) {
   const f = data.frame!;
   return (
     <div className={"cluster-frame" + (f.db ? " database" : "")}>
+      <EdgeAnchors />
       <Handle
         className={"port " + (data.target ? "ready" : "")}
         type="target"
@@ -333,6 +335,18 @@ export function Graph({
     });
   }
   const shown = new Set<string>();
+  const nodeIndex = new Map(nodes.map((node) => [node.id, node]));
+  function bounds(id: string) {
+    const node = nodeIndex.get(id);
+    if (!node) return;
+    const parent = node.parentId ? nodeIndex.get(node.parentId) : undefined;
+    return {
+      x: node.position.x + (parent?.position.x ?? 0),
+      y: node.position.y + (parent?.position.y ?? 0),
+      width: Number(node.style?.width ?? (node.data.ops ? 168 : 158)),
+      height: Number(node.style?.height ?? (node.data.ops ? 124 : 112)),
+    };
+  }
   const edges = [...combined.values()].map((e) => {
     const ops = operationText(r, e.keys);
     const rate = e.keys.reduce((v, k) => v + (r.flows[k] || 0), 0);
@@ -352,18 +366,30 @@ export function Graph({
             : label === "읽기"
               ? "#008069"
               : "#5377be";
-    const a = g.items.find((v) => v.id === e.source)!,
-      b = g.items.find((v) => v.id === e.target)!;
-    const sync =
-      a?.kind === "db" &&
-      b?.kind === "rep" &&
-      !grouped(a.id) &&
-      !grouped(b.id) &&
-      a.y > b.y &&
-      Math.abs(a.x - b.x) < 185;
+    const a = bounds(e.source),
+      b = bounds(e.target);
+    let anchors = {};
+    if (a && b) {
+      const dx = b.x + b.width / 2 - a.x - a.width / 2;
+      const dy = b.y + b.height / 2 - a.y - a.height / 2;
+      const gapX = Math.abs(dx) - (a.width + b.width) / 2;
+      const gapY = Math.abs(dy) - (a.height + b.height) / 2;
+      const [out, incoming] =
+        gapX >= gapY
+          ? dx >= 0
+            ? [Position.Right, Position.Left]
+            : [Position.Left, Position.Right]
+          : dy >= 0
+            ? [Position.Bottom, Position.Top]
+            : [Position.Top, Position.Bottom];
+      anchors = {
+        sourceHandle: "edge-" + out,
+        targetHandle: "edge-" + incoming,
+      };
+    }
     return {
       ...e,
-      ...(sync ? { sourceHandle: "sync", targetHandle: "sync" } : {}),
+      ...anchors,
       rate,
       ops,
       label: e.route
