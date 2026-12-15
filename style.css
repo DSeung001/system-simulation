@@ -709,3 +709,107 @@ summary {
   border: 1px solid var(--line);
   border-radius: 7px;
 }
+.db-info {
+  background: #f5f8fd;
+  border-radius: 8px;
+  padding: 14px;
+}
+.db-info strong {
+  font-size: 15px;
+}
+.box .op {
+  font-weight: 600;
+  color: #35516b;
+  font-size: 11px;
+  line-height: 1.25;
+  max-width: 96%;
+  text-align: center;
+}
+.box.db-card {
+  gap: 4px;
+  width: 182px;
+  height: 124px;
+}
+.db-card .glyph svg {
+  width: 20px;
+  height: 20px;
+}
+.box.bundle {
+  box-shadow:
+    4px 4px 0 #e4edff,
+    7px 7px 0 #c3d5f2;
+  cursor: pointer;
+}
+.box.bundle strong,
+.box .tag {
+  max-width: 94%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.box.bundle .react-flow__handle {
+  opacity: 0;
+}
+.box .tag {
+  position: absolute;
+  top: -12px;
+  background: #e9f0ff;
+  padding: 1px 8px;
+  color: #204c9d;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.inside input[type="text"] {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 10px;
+}
+.members {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 10px 0;
+}
+.members label {
+  justify-content: flex-start;
+  cursor: pointer;
+  margin: 7px 0;
+}
+.line strong {
+  margin-right: auto;
+}
+.auto,
+.line {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .map .bar button {
+    font-size: 11px;
+    gap: 3px;
+    padding: 0 5px;
+  }
+  .box .op {
+    font-size: 12px;
+  }
+  .box.db-card {
+    width: 168px;
+  }
+  .map .bar {
+    gap: 4px;
+  }
+}
+.box .react-flow__handle.sync {
+  pointer-events: none;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.box.db-card {
+  width: 168px;
+}
+.box.db-card .op {
+  font-size: 11px;
+}
+.box.bundle.db-card {
+  height: 132px;
+}

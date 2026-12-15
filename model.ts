@@ -1,4 +1,11 @@
-import { diagram, router, type Diagram, type Kind } from "./topology.ts";
+import {
+  bundleBySize,
+  configure,
+  diagram,
+  router,
+  type Diagram,
+  type Kind,
+} from "./topology.ts";
 export const labels = [
   "L1 캐시 참조",
   "분기 예측 실패",
@@ -26,8 +33,8 @@ export const names: Record<string, string> = {
   web: "웹 서버",
   app: "앱 서버",
   cache: "Redis",
-  db: "데이터베이스",
-  rep: "읽기 복제본",
+  db: "주 DB",
+  rep: "부 DB",
   nosql: "NoSQL",
   store: "객체 스토리지",
   mq: "메시지 큐",
@@ -84,20 +91,25 @@ export type Config = typeof initial & { graph?: Diagram };
 export type Key = keyof Config["nodes"];
 export const presets = [
   ["게시판", {}],
+
   ["단일 서버", { nodes: { lb: 0, web: 1 }, users: 1000 }],
   ["쇼핑몰", { nodes: { store: 1, cdn: 1 }, static: 55, size: 128, read: 75 }],
   [
     "SNS 피드",
     { nodes: { cache: 1, app: 2 }, read: 95, users: 50000, skew: 35 },
   ],
+  ["주·부 DB", { nodes: { web: 3, rep: 1 }, static: 0 }],
 ] as const;
 export function preset(i: number): Config {
   let p = presets[i][1];
-  return {
+  const config: Config = {
     ...initial,
     ...p,
     nodes: { ...initial.nodes, ...("nodes" in p ? p.nodes : {}) },
   };
+  return presets[i][0] === "주·부 DB"
+    ? configure(config, bundleBySize(diagram(config), "web", 3, "웹 서버"))
+    : config;
 }
 export const traffic = (c: Config) =>
   c.daily ? (c.dau * c.requests * c.peak) / 86400 : c.users * c.rate;
@@ -145,6 +157,14 @@ export function simulate(c: Config, limit = 15000) {
     results: number[] = [];
   const g = diagram(c),
     { out, root } = router(g);
+  const operations: Record<
+    string,
+    { read: number; write: number; copy: number }
+  > = {};
+  function record(id: string, op: "read" | "write" | "copy") {
+    const bucket = (operations[id] ??= { read: 0, write: 0, copy: 0 });
+    bucket[op] += rps / count;
+  }
   const flows: Record<string, number> = {};
   const instances: typeof stats = {};
   let missing = 0;
@@ -219,7 +239,7 @@ export function simulate(c: Config, limit = 15000) {
         : read
           ? ["lb", "web", "app", "cache", "rep", ...storage, "cdn"]
           : ["lb", "web", "app", "mq", "worker", ...storage, "cdn", "store"];
-      const kind = priorities.find((k) => paths[k]?.length);
+      let kind = priorities.find((k) => paths[k]?.length);
       if (!kind) {
         if (asset && (at.kind === "web" || at.kind === "app")) {
           add(disk, "로컬 파일 읽기");
@@ -232,7 +252,21 @@ export function simulate(c: Config, limit = 15000) {
         traces["연결 누락"] ??= tr;
         break;
       }
-      const candidates = paths[kind]!;
+      let candidates = paths[kind]!;
+      if (kind === "rep" && paths.db) {
+        const primary =
+          paths.db[
+            rand() * 100 < c.skew ? 0 : Math.floor(rand() * paths.db.length)
+          ];
+        const synced = candidates.filter((v) =>
+          out[primary.id].rep?.includes(v),
+        );
+        if (synced.length) candidates = synced;
+        else {
+          kind = "db";
+          candidates = [primary];
+        }
+      }
       const source = at.id;
       at =
         candidates[
@@ -296,11 +330,20 @@ export function simulate(c: Config, limit = 15000) {
         case "rep":
         case "db":
           if (kind === "rep" && c.lag > 0) stale++;
-          add(t[8] + disk + transfer, "내부 왕복 + 저장장치 I/O + 전송");
+          const op = read ? "read" : "write";
+          record(at.id, op);
+          record(edge, op);
+          if (read) tr.kind = names[kind] + " 읽기";
+          add(
+            t[8] + disk + transfer,
+            (read ? "읽기" : "쓰기") + " · 내부 왕복 + 저장장치 I/O + 전송",
+          );
           if (!read) {
             bg = true;
             for (const rep of out[at.id].rep ?? []) {
               const link = at.id + "-" + rep.id;
+              record(rep.id, "copy");
+              record(link, "copy");
               flows[link] = (flows[link] || 0) + rps / count;
               add(t[8] + disk + transfer, "복제본 반영 비용", rep);
             }
@@ -377,6 +420,7 @@ export function simulate(c: Config, limit = 15000) {
     (a, b) => stats[b].load - stats[a].load,
   )[0] as Key;
   return {
+    operations,
     flows,
     instances,
     missing: (missing / count) * 100,

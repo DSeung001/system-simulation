@@ -1,3 +1,5 @@
+import { GroupEditor } from "./groups.tsx";
+import { attachReplica } from "./topology.ts";
 import {
   diagram,
   insert,
@@ -10,6 +12,7 @@ import { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ChevronDown,
+  Group,
   BookOpen,
   Route,
   Plus,
@@ -46,7 +49,7 @@ import {
   type Result,
   type Key,
 } from "./model.ts";
-import { Graph, icons } from "./graph.tsx";
+import { Graph, icons, operationText } from "./graph.tsx";
 import { Chart } from "./chart.tsx";
 import "@fontsource-variable/noto-sans-kr";
 import "./style.css";
@@ -359,6 +362,7 @@ function App() {
   ] as const;
   const title: Record<string, string> = {
     ...names,
+    groups: "묶음 설정",
     user: "트래픽 상세 설정",
     book: "지연 시간 사전",
     trace: "요청 추적",
@@ -477,6 +481,10 @@ function App() {
                 <button onClick={() => show("add")}>
                   <Plus />
                   요소 추가
+                </button>
+                <button title="묶음 설정" onClick={() => show("groups")}>
+                  <Group />
+                  묶음{g.groups?.length ? " " + g.groups.length : ""}
                 </button>
                 <button
                   className="primary"
@@ -770,6 +778,15 @@ function App() {
               </div>
             </div>
           )}
+          {page === "groups" && (
+            <GroupEditor
+              g={g}
+              apply={(next) => {
+                edit(next, true);
+                show("");
+              }}
+            />
+          )}
           {page === "add" && (
             <>
               <p>
@@ -822,6 +839,38 @@ function App() {
                 선택한 요소 · {selected.slice(1)}　
                 {fmt(r.instances[selected]?.calls || 0)} RPS
               </p>
+              {(node === "db" || node === "rep") && (
+                <div className="db-info">
+                  <strong>{operationText(r, [selected]) || "작업 0"} /s</strong>
+                  {node === "db" ? (
+                    <>
+                      <p>
+                        쓰기는 주 DB가 처리합니다. 같은 요청 경로에 연결된 부
+                        DB가 있으면 조회를 분산하고, 없으면 주 DB에서 읽습니다.
+                      </p>
+                      <button
+                        disabled={c.nodes.rep >= 16}
+                        onClick={() => {
+                          edit(attachReplica(g, selected));
+                          show("");
+                        }}
+                      >
+                        부 DB 추가 및 자동 연결
+                      </button>
+                    </>
+                  ) : (
+                    <p>
+                      {g.links.some(
+                        (l) =>
+                          l.target === selected &&
+                          g.items.find((v) => v.id === l.source)?.kind === "db",
+                      )
+                        ? "주 DB의 변경을 비동기로 복제합니다. 조회 서버에도 연결하면 읽기를 분담합니다."
+                        : "주 DB의 출력점을 이 부 DB에 연결해 복제를 설정하세요."}
+                    </p>
+                  )}
+                </div>
+              )}
               {options(node)}
               <h3>연결 관리</h3>
               {g.links
@@ -837,6 +886,10 @@ function App() {
                             id.slice(1),
                         )
                         .join(" → ")}
+                      <small>
+                        {" "}
+                        {operationText(r, [l.source + "-" + l.target])}
+                      </small>
                     </span>
                     <button
                       onClick={() =>

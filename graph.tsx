@@ -45,6 +45,7 @@ export const icons: Record<string, typeof Users> = {
 import {
   diagram,
   valid,
+  toggleGroup,
   type Diagram,
   type Item,
   type Kind,
@@ -57,25 +58,56 @@ type BoxNode = Node<{
   target: boolean;
   vertical: boolean;
   active: boolean;
+  group?: string;
+  tag?: string;
+  ops: string;
 }>;
 function Box({ data: d }: { data: BoxNode["data"] }) {
-  const Icon = icons[d.k],
+  const Icon = d.group ? Layers : icons[d.k],
     status = d.load >= 1 ? "red" : d.load >= 0.8 ? "orange" : "";
   return (
-    <div className={"box " + status + (d.target ? " eligible" : "")}>
+    <div
+      className={
+        "box " +
+        status +
+        (d.target ? " eligible" : "") +
+        (d.group ? " bundle" : "") +
+        (d.ops ? " db-card" : "")
+      }
+    >
       {d.k !== "user" && (
         <Handle
           type="target"
+          isConnectable={!d.group}
           position={d.vertical ? Position.Top : Position.Left}
+        />
+      )}
+      {(d.k === "db" || d.k === "rep") && !d.group && (
+        <Handle
+          type={d.k === "db" ? "source" : "target"}
+          id="sync"
+          className="sync"
+          isConnectable={false}
+          position={
+            d.k === "db"
+              ? d.vertical
+                ? Position.Left
+                : Position.Top
+              : d.vertical
+                ? Position.Right
+                : Position.Bottom
+          }
         />
       )}
       <div className="glyph">
         <Icon />
       </div>
       <strong>
-        {names[d.k]}
+        {d.group || names[d.k]}
         {d.suffix}
       </strong>
+      {d.ops && <small className="op">{d.ops}</small>}
+      {d.tag && <small className="tag">{d.tag}</small>}
       {d.k === "user" ? (
         <span>{d.users}</span>
       ) : (
@@ -88,14 +120,35 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
           </div>
         </>
       )}
-      {!["store", "nosql", "rep"].includes(d.k) && (
+      {(d.group || !["store", "nosql", "rep"].includes(d.k)) && (
         <Handle
           type="source"
+          isConnectable={!d.group}
           position={d.vertical ? Position.Bottom : Position.Right}
         />
       )}
     </div>
   );
+}
+export function operationText(r: Result, ids: string[]) {
+  const op = { read: 0, write: 0, copy: 0 };
+  for (const id of ids) {
+    const a = r.operations[id];
+    if (a) {
+      op.read += a.read;
+      op.write += a.write;
+      op.copy += a.copy;
+    }
+  }
+  return (["read", "write", "copy"] as const)
+    .filter((k) => op[k])
+    .map(
+      (k) =>
+        ({ read: "읽기", write: "쓰기", copy: "복제" })[k] +
+        " " +
+        Number(op[k].toFixed(1)).toLocaleString(),
+    )
+    .join(" · ");
 }
 const types = { box: Box };
 export function Graph({
@@ -124,38 +177,104 @@ export function Graph({
   }, []);
   const g = diagram(c);
   const vertical = window.matchMedia("(max-width: 600px)").matches;
+  const groups = g.groups ?? [];
+  const folded = groups.filter((b) => b.folded);
+  const representative = (id: string) =>
+    folded.find((b) => b.ids.includes(id))?.ids[0] ?? id;
+  const grouped = (id: string) => folded.find((b) => b.ids[0] === id);
   function renderNodes(): BoxNode[] {
-    return g.items.map(({ id, kind: k, x, y }) => ({
-      id,
-      type: "box",
-      position: vertical ? { x: y * 1.18, y: x * 0.71 } : { x, y },
-      ariaLabel: names[k] + " " + id.slice(1),
-      data: {
-        k,
-        load: r.instances[id]?.load || 0,
-        active: !!r.instances[id],
-        suffix: k === "user" ? "" : " · " + id.slice(1),
-        users:
-          (c.daily ? c.dau : c.users).toLocaleString() +
-          (c.daily ? " DAU" : "명"),
-        vertical,
-        target: !!from && valid(g, { source: from, target: id }),
-      },
-    }));
+    return g.items
+      .filter((i) => representative(i.id) === i.id)
+      .map(({ id, kind: k, x, y }) => {
+        const b = grouped(id),
+          members = b?.ids ?? [id];
+        const tag = groups.find((v) => !v.folded && v.ids.includes(id))?.name;
+        const ops = operationText(r, members);
+        return {
+          id,
+          type: "box",
+          position: vertical ? { x: y * 1.18, y: x * 0.71 } : { x, y },
+          ariaLabel: b ? b.name + " 펼치기" : names[k] + " " + id.slice(1),
+          data: {
+            k,
+            group: b?.name,
+            tag,
+            ops: ops
+              ? ops + " /s"
+              : k === "rep"
+                ? "읽기 전용"
+                : k === "db"
+                  ? "읽기 · 쓰기"
+                  : "",
+            load: Math.max(...members.map((i) => r.instances[i]?.load || 0)),
+            active: members.some((i) => !!r.instances[i]),
+            suffix: b
+              ? " × " + members.length
+              : k === "user"
+                ? ""
+                : " · " + id.slice(1),
+            users:
+              (c.daily ? c.dau : c.users).toLocaleString() +
+              (c.daily ? " DAU" : "명"),
+            vertical,
+            target: !b && !!from && valid(g, { source: from, target: id }),
+          },
+        };
+      });
   }
   const [nodes, setNodes, onNodesChange] = useNodesState(renderNodes());
   useEffect(() => {
     setNodes(renderNodes());
   }, [c, r, from, vertical]);
-  const edges = g.links.map(({ source, target }) => {
-    const id = source + "-" + target,
-      color = del === id ? "#e23e39" : "#5377be";
+  const combined = new Map<
+    string,
+    { id: string; source: string; target: string; keys: string[] }
+  >();
+  for (const l of g.links) {
+    const source = representative(l.source),
+      target = representative(l.target);
+    if (source === target) continue;
+    const id = source + "-" + target;
+    const entry = combined.get(id) ?? { id, source, target, keys: [] };
+    entry.keys.push(l.source + "-" + l.target);
+    combined.set(id, entry);
+  }
+  const edges = [...combined.values()].map((e) => {
+    const ops = operationText(r, e.keys);
+    const rate = e.keys.reduce((v, k) => v + (r.flows[k] || 0), 0);
+    const label = ops
+      .split(" · ")
+      .map((v) => v.split(" ")[0])
+      .join("·");
+    const color =
+      del === e.id
+        ? "#dd483c"
+        : label === "복제"
+          ? "#8756bd"
+          : label === "쓰기"
+            ? "#b56814"
+            : label === "읽기"
+              ? "#008069"
+              : "#5377be";
+    const a = g.items.find((v) => v.id === e.source)!,
+      b = g.items.find((v) => v.id === e.target)!;
+    const sync =
+      a.kind === "db" &&
+      b.kind === "rep" &&
+      !grouped(a.id) &&
+      !grouped(b.id) &&
+      a.y > b.y &&
+      Math.abs(a.x - b.x) < 185;
     return {
-      id,
-      source,
-      target,
-      animated: run && !!r.flows[id],
-      style: { stroke: color, strokeWidth: del === id ? 3 : 1.7 },
+      ...e,
+      ...(sync ? { sourceHandle: "sync", targetHandle: "sync" } : {}),
+      rate,
+      ops,
+      label,
+      labelStyle: { fill: color, fontSize: 12, fontWeight: 650 },
+      labelBgStyle: { fill: "#fbfcfe" },
+      animated: run && !!rate,
+      style: { stroke: color, strokeWidth: del === e.id ? 3 : 1.7 },
       interactionWidth: 25,
       markerEnd: { type: MarkerType.ArrowClosed, color },
     };
@@ -164,7 +283,9 @@ export function Graph({
   return (
     <div className="sandbox" ref={ref}>
       <ReactFlow
-        key={size + nodes.map((n) => n.id + n.data.k).join()}
+        key={
+          size + nodes.map((n) => n.id + n.data.k + (n.data.group || "")).join()
+        }
         nodes={nodes}
         edges={edges}
         nodeTypes={types}
@@ -173,29 +294,29 @@ export function Graph({
         onNodeClick={(ev, node) => {
           if ((ev.target as Element).closest(".react-flow__handle")) return;
           select("");
+          if (grouped(node.id)) {
+            edit(toggleGroup(g, node.id), true);
+            return;
+          }
           open(g.items.find((i) => i.id === node.id)!);
         }}
-        onNodeDragStop={(_, node) =>
+        onNodeDragStop={(_, node) => {
+          const a = g.items.find((i) => i.id === node.id)!;
+          const dx =
+              (vertical ? node.position.y / 0.71 : node.position.x) - a.x,
+            dy = (vertical ? node.position.x / 1.18 : node.position.y) - a.y;
           edit(
             {
               ...g,
               items: g.items.map((i) =>
-                i.id === node.id
-                  ? {
-                      ...i,
-                      ...(vertical
-                        ? {
-                            x: node.position.y / 0.71,
-                            y: node.position.x / 1.18,
-                          }
-                        : node.position),
-                    }
+                representative(i.id) === node.id
+                  ? { ...i, x: i.x + dx, y: i.y + dy }
                   : i,
               ),
             },
             true,
-          )
-        }
+          );
+        }}
         onConnectStart={(_, p) => {
           select("");
           if (p.handleType === "source") start(p.nodeId ?? "");
@@ -221,21 +342,40 @@ export function Graph({
       </ReactFlow>
       {chosen && (
         <div className="unlink">
-          <small>{(r.flows[chosen.id] || 0).toFixed(1)} RPS</small>
-          <button
-            onClick={() => {
-              edit({
-                ...g,
-                links: g.links.filter(
-                  (l) =>
-                    l.source !== chosen.source || l.target !== chosen.target,
-                ),
-              });
-              select("");
-            }}
-          >
-            연결 삭제
-          </button>
+          <small>
+            {chosen.ops ? chosen.ops + " /s" : chosen.rate.toFixed(1) + " RPS"}
+          </small>
+          {grouped(chosen.source) || grouped(chosen.target) ? (
+            <button
+              onClick={() => {
+                edit(
+                  toggleGroup(
+                    g,
+                    grouped(chosen.source) ? chosen.source : chosen.target,
+                  ),
+                  true,
+                );
+                select("");
+              }}
+            >
+              묶음 펼치기
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                edit({
+                  ...g,
+                  links: g.links.filter(
+                    (l) =>
+                      l.source !== chosen.source || l.target !== chosen.target,
+                  ),
+                });
+                select("");
+              }}
+            >
+              연결 삭제
+            </button>
+          )}
           <button onClick={() => select("")}>취소</button>
         </div>
       )}
