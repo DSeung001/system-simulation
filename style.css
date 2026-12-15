@@ -923,10 +923,67 @@ summary {
 .sandbox .react-flow__handle:not(.edge-anchor) {
   opacity: 0;
 }
-.sandbox:not(.connecting) .react-flow__node:hover .react-flow__handle.source:not(.edge-anchor),
-.sandbox:not(.connecting) .react-flow__node:focus-visible .react-flow__handle.source:not(.edge-anchor),
+.sandbox:not(.connecting)
+  .react-flow__node:hover
+  .react-flow__handle.source:not(.edge-anchor),
+.sandbox:not(.connecting)
+  .react-flow__node:focus-visible
+  .react-flow__handle.source:not(.edge-anchor),
 .sandbox.connecting .react-flow__handle.connectingfrom:not(.edge-anchor),
 .sandbox.connecting .eligible .react-flow__handle.target:not(.edge-anchor),
 .sandbox.connecting .react-flow__handle.target.ready {
   opacity: 1;
+}
+
+.canvas {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+.component-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+.component-tools button,
+.box .node-delete {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  padding: 0;
+}
+.component-tools button {
+  width: 34px;
+  min-height: 32px;
+}
+.component-tools button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+.component-tools .clear-tools {
+  margin-top: auto;
+  color: #a12727;
+}
+.sandbox {
+  min-height: 0;
+  min-width: 0;
+}
+.box .node-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 25px;
+  min-height: 25px;
+  z-index: 9;
+  color: #a12727;
+  opacity: 0;
+  pointer-events: none;
+}
+.sandbox:not(.connecting) .box:hover .node-delete,
+.box .node-delete:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }

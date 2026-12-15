@@ -12,6 +12,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import {
   Users,
+  X,
   Server,
   Database,
   Globe,
@@ -50,6 +51,7 @@ import {
   type Link,
   valid,
   toggleGroup,
+  remove,
   type Diagram,
   type Item,
   type Kind,
@@ -65,6 +67,7 @@ type BoxNode = Node<{
   group?: string;
   frame?: { name: string; count: number; db: boolean; collapse: () => void };
   ops: string;
+  deleteNode?: () => void;
 }>;
 const sides = [Position.Left, Position.Right, Position.Top, Position.Bottom];
 
@@ -102,6 +105,20 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
           className={d.group ? "port" : ""}
           position={d.vertical ? Position.Top : Position.Left}
         />
+      )}
+      {d.deleteNode && (
+        <button
+          type="button"
+          className="node-delete nodrag nopan"
+          aria-label={names[d.k] + " 삭제"}
+          title={names[d.k] + " 삭제"}
+          onClick={(event) => {
+            event.stopPropagation();
+            d.deleteNode?.();
+          }}
+        >
+          <X size={14} />
+        </button>
       )}
       <EdgeAnchors />
       <div className="glyph">
@@ -240,6 +257,8 @@ export function Graph({
           data: {
             k,
             group: b?.name,
+            deleteNode:
+              !b && k !== "user" ? () => edit(remove(g, id)) : undefined,
             ops: ops
               ? ops + " /s"
               : k === "rep"

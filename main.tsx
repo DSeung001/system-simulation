@@ -15,7 +15,7 @@ import {
   Group,
   BookOpen,
   Route,
-  Plus,
+  Trash2,
   RotateCcw,
   Pause,
   Play,
@@ -366,7 +366,7 @@ function App() {
     user: "트래픽 상세 설정",
     book: "지연 시간 사전",
     trace: "요청 추적",
-    add: "구성 요소 추가",
+    add: "구성 비우기",
     advice: "개선사항 추천",
     compare: "확장 전후 비교",
     io: "설정 관리",
@@ -478,10 +478,6 @@ function App() {
                         ? "표본 시뮬레이션"
                         : "시뮬레이션 중"}
                 </small>
-                <button onClick={() => show("add")}>
-                  <Plus />
-                  요소 추가
-                </button>
                 <button title="클러스터 설정" onClick={() => show("groups")}>
                   <Group />
                   클러스터{g.groups?.length ? " " + g.groups.length : ""}
@@ -509,6 +505,35 @@ function App() {
                 </button>
               </div>
               <div className="canvas">
+                <aside className="component-tools" aria-label="요소 추가">
+                  {keys.map((id) => {
+                    const Icon = icons[id];
+                    const full = current[id] >= 16;
+                    return (
+                      <button
+                        type="button"
+                        key={id}
+                        aria-label={names[id] + " 추가"}
+                        title={names[id] + (full ? " · 최대 16대" : " 추가")}
+                        aria-disabled={full}
+                        onClick={() => {
+                          if (!full) edit(insert(g, id));
+                        }}
+                      >
+                        <Icon />
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="clear-tools"
+                    title="구성 비우기"
+                    aria-label="구성 비우기"
+                    onClick={() => show("add")}
+                  >
+                    <Trash2 />
+                  </button>
+                </aside>
                 <Graph
                   c={c}
                   r={r}
@@ -789,31 +814,7 @@ function App() {
           )}
           {page === "add" && (
             <>
-              <p>
-                추가할 요소를 누르고 캔버스에서 연결하세요. 같은 종류의 서버도
-                각각 배치할 수 있습니다.
-              </p>
-              <div className="palette">
-                {keys.map((id) => {
-                  const I = icons[id],
-                    count = g.items.filter((i) => i.kind === id).length;
-                  return (
-                    <button
-                      key={id}
-                      disabled={count >= 16}
-                      onClick={() => {
-                        edit(insert(g, id));
-                        show("");
-                      }}
-                    >
-                      <I />
-                      {names[id]}
-                      <small>{count}개</small>
-                      <Plus />
-                    </button>
-                  );
-                })}
-              </div>
+              <p>사용자를 제외한 모든 요소와 연결을 삭제합니다.</p>
               <button
                 className="blank"
                 onClick={() => {
@@ -901,8 +902,7 @@ function App() {
                     <span>
                       {[l.source, l.target]
                         .map(
-                          (id) =>
-                            names[g.items.find((i) => i.id === id)!.kind],
+                          (id) => names[g.items.find((i) => i.id === id)!.kind],
                         )
                         .join(" → ")}
                       <small>
