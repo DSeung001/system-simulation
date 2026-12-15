@@ -1,3 +1,8 @@
+:root {
+  color-scheme: light;
+  background: #fff;
+  color: #17243c;
+}
 * {
   box-sizing: border-box;
 }
@@ -6,7 +11,7 @@ body {
     14px "Noto Sans KR Variable",
     sans-serif;
   color: #17243c;
-  background: #f4f7fc;
+  background: #fff;
   letter-spacing: -0.025em;
   --blue: #2d62ec;
   --line: #dfe6f0;
@@ -258,7 +263,7 @@ input::-webkit-slider-thumb {
 }
 .canvas {
   height: clamp(380px, calc(100dvh - 455px), 900px);
-  background: #fbfcfe;
+  background: #fff;
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -275,6 +280,14 @@ input::-webkit-slider-thumb {
 .sandbox {
   height: 100%;
   position: relative;
+  background: #fff;
+}
+.canvas .react-flow {
+  background: #fff;
+  --xy-background-color: #fff;
+  --xy-background-pattern-dots-color: #d9e0ea;
+  --xy-controls-button-background-color: #fff;
+  --xy-controls-button-color: #17243c;
 }
 .unlink {
   position: absolute;
@@ -480,6 +493,7 @@ p {
   font-size: 13px;
 }
 dialog {
+  background: #fff;
   border: 0;
   border-radius: 12px;
   width: min(560px, 96%);
