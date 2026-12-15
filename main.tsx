@@ -836,7 +836,7 @@ function App() {
                 {fmt(r.stats[node]?.wait || 0, 3)} ms
               </p>
               <p>
-                선택한 요소 · {selected.slice(1)}　
+                선택한 요소 · {names[node]}　
                 {fmt(r.instances[selected]?.calls || 0)} RPS
               </p>
               {(node === "db" || node === "rep") && (
@@ -902,9 +902,7 @@ function App() {
                       {[l.source, l.target]
                         .map(
                           (id) =>
-                            names[g.items.find((i) => i.id === id)!.kind] +
-                            " · " +
-                            id.slice(1),
+                            names[g.items.find((i) => i.id === id)!.kind],
                         )
                         .join(" → ")}
                       <small>

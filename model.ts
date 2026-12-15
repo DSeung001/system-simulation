@@ -201,7 +201,7 @@ export function simulate(c: Config, limit = 15000) {
     function add(ms: number, formula: string, unit = at) {
       const id = unit.kind === "user" ? "" : unit.kind;
       const name = id
-        ? names[id] + " · " + unit.id.slice(1)
+        ? names[id]
         : "클라이언트 통신";
       tr.steps.push({
         id,

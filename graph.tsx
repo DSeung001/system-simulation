@@ -234,7 +234,7 @@ export function Graph({
           id,
           type: "box",
           position: vertical ? { x: y * 1.18, y: x * 0.71 } : { x, y },
-          ariaLabel: b ? b.name + " 펼치기" : names[k] + " " + id.slice(1),
+          ariaLabel: b ? b.name + " 펼치기" : names[k],
           data: {
             k,
             group: b?.name,
@@ -247,11 +247,7 @@ export function Graph({
                   : "",
             load: Math.max(...members.map((i) => r.instances[i]?.load || 0)),
             active: members.some((i) => !!r.instances[i]),
-            suffix: b
-              ? " × " + members.length
-              : k === "user"
-                ? ""
-                : " · " + id.slice(1),
+            suffix: b ? " × " + members.length : "",
             users:
               (c.daily ? c.dau : c.users).toLocaleString() +
               (c.daily ? " DAU" : "명"),

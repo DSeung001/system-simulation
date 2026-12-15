@@ -73,9 +73,7 @@ export function GroupEditor({
                   .map(
                     (id) =>
                       groups.find((b) => clusterId(b) === id)?.name ??
-                      names[g.items.find((i) => i.id === id)!.kind] +
-                        " · " +
-                        id.slice(1),
+                      names[g.items.find((i) => i.id === id)!.kind],
                   )
                   .join(" → ")}
               </span>
@@ -114,7 +112,7 @@ export function GroupEditor({
                     )
                   }
                 />
-                {names[v.kind]} · {v.id.slice(1)}
+                {names[v.kind]}
               </label>
             ))}
           </div>
