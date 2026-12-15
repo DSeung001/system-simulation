@@ -11,6 +11,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
+  Route as RouteIcon,
+  Pencil,
   Users,
   X,
   Server,
@@ -41,6 +43,7 @@ export const icons: Record<string, typeof Users> = {
   nosql: Boxes,
   rep: Cylinder,
   region: Workflow,
+  router: RouteIcon,
 };
 
 import {
@@ -51,6 +54,8 @@ import {
   type Link,
   valid,
   toggleGroup,
+  toggleCenter,
+  renameGroup,
   remove,
   type Diagram,
   type Item,
@@ -65,7 +70,19 @@ type BoxNode = Node<{
   vertical: boolean;
   active: boolean;
   group?: string;
-  frame?: { name: string; count: number; db: boolean; collapse: () => void };
+  rename?: (name: string) => void;
+  decoration?: string;
+  centerSummary?: boolean;
+  expand?: () => void;
+  detail?: string;
+  frame?: {
+    name: string;
+    count: number;
+    db: boolean;
+    center?: boolean;
+    rename?: (name: string) => void;
+    collapse: () => void;
+  };
   ops: string;
   deleteNode?: () => void;
 }>;
@@ -86,8 +103,65 @@ function EdgeAnchors() {
   );
 }
 
+function EditableName({
+  name,
+  save,
+}: {
+  name: string;
+  save?: (value: string) => void;
+}) {
+  const [editing, edit] = useState(false);
+  const [value, set] = useState(name);
+  const cancelled = useRef(false);
+  if (!editing)
+    return (
+      <>
+        <strong title={name}>{name}</strong>
+        {save && (
+          <button
+            type="button"
+            className="rename-button nodrag nopan"
+            aria-label={name + " 이름 수정"}
+            title="이름 수정"
+            onClick={(e) => {
+              e.stopPropagation();
+              cancelled.current = false;
+              set(name);
+              edit(true);
+            }}
+          >
+            <Pencil size={12} />
+          </button>
+        )}
+      </>
+    );
+  return (
+    <input
+      className="name-input nodrag nopan"
+      autoFocus
+      aria-label="클러스터 이름"
+      maxLength={24}
+      value={value}
+      onChange={(e) => set(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          cancelled.current = true;
+          edit(false);
+        }
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      onBlur={() => {
+        if (!cancelled.current && value.trim()) save?.(value.trim());
+        edit(false);
+      }}
+    />
+  );
+}
+
 function Box({ data: d }: { data: BoxNode["data"] }) {
-  const Icon = d.group ? Layers : icons[d.k],
+  const Icon = d.decoration ? Workflow : d.group ? Layers : icons[d.k],
     status = d.load >= 1 ? "red" : d.load >= 0.8 ? "orange" : "";
   return (
     <div
@@ -99,19 +173,33 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
         (d.ops ? " db-card" : "")
       }
     >
-      {d.k !== "user" && (
+      {!d.decoration && !d.centerSummary && d.k !== "user" && (
         <Handle
           type="target"
           className={d.group ? "port" : ""}
           position={d.vertical ? Position.Top : Position.Left}
         />
       )}
+      {d.expand && (
+        <button
+          type="button"
+          className="node-expand nodrag nopan"
+          title={d.group + " 펼치기"}
+          aria-label={d.group + " 펼치기"}
+          onClick={(e) => {
+            e.stopPropagation();
+            d.expand?.();
+          }}
+        >
+          +
+        </button>
+      )}
       {d.deleteNode && (
         <button
           type="button"
           className="node-delete nodrag nopan"
-          aria-label={names[d.k] + " 삭제"}
-          title={names[d.k] + " 삭제"}
+          aria-label={(d.decoration || names[d.k]) + " 삭제"}
+          title={(d.decoration || names[d.k]) + " 삭제"}
           onClick={(event) => {
             event.stopPropagation();
             d.deleteNode?.();
@@ -124,13 +212,19 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
       <div className="glyph">
         <Icon />
       </div>
-      <strong>
-        {d.group || names[d.k]}
-        {d.suffix}
-      </strong>
+      <div className="node-name">
+        <EditableName
+          name={d.decoration || d.group || names[d.k]}
+          save={d.rename}
+        />
+      </div>
+      {d.suffix && <small>{d.suffix}</small>}
+      {d.detail && <small>{d.detail}</small>}
       {d.ops && <small className="op">{d.ops}</small>}
 
-      {d.k === "user" ? (
+      {d.decoration ? (
+        <span>표시 전용</span>
+      ) : d.k === "user" && !d.group ? (
         <span>{d.users}</span>
       ) : (
         <>
@@ -142,13 +236,15 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
           </div>
         </>
       )}
-      {(d.group || !["store", "nosql", "rep"].includes(d.k)) && (
-        <Handle
-          type="source"
-          className={d.group ? "port" : ""}
-          position={d.vertical ? Position.Bottom : Position.Right}
-        />
-      )}
+      {!d.decoration &&
+        !d.centerSummary &&
+        (d.group || !["store", "nosql", "rep"].includes(d.k)) && (
+          <Handle
+            type="source"
+            className={d.group ? "port" : ""}
+            position={d.vertical ? Position.Bottom : Position.Right}
+          />
+        )}
     </div>
   );
 }
@@ -175,21 +271,31 @@ export function operationText(r: Result, ids: string[]) {
 function Cluster({ data }: { data: BoxNode["data"] }) {
   const f = data.frame!;
   return (
-    <div className={"cluster-frame" + (f.db ? " database" : "")}>
+    <div
+      className={
+        "cluster-frame" +
+        (f.db ? " database" : "") +
+        (f.center ? " center-frame" : "")
+      }
+    >
       <EdgeAnchors />
-      <Handle
-        className={"port " + (data.target ? "ready" : "")}
-        type="target"
-        position={data.vertical ? Position.Top : Position.Left}
-      />
-      <Handle
-        className="port"
-        type="source"
-        position={data.vertical ? Position.Bottom : Position.Right}
-      />
+      {!f.center && (
+        <>
+          <Handle
+            className={"port " + (data.target ? "ready" : "")}
+            type="target"
+            position={data.vertical ? Position.Top : Position.Left}
+          />
+          <Handle
+            className="port"
+            type="source"
+            position={data.vertical ? Position.Bottom : Position.Right}
+          />
+        </>
+      )}
       <div className="cluster-head">
         <Layers size={16} />
-        <strong title={f.name}>{f.name}</strong>
+        <EditableName name={f.name} save={f.rename} />
         <span>{f.count}대</span>
         <button
           type="button"
@@ -231,7 +337,25 @@ export function Graph({
   const g = diagram(c);
   const vertical = window.matchMedia("(max-width: 600px)").matches;
   const groups = g.groups ?? [];
-  const folded = groups.filter((b) => b.folded);
+  const centers = (g.centers ?? [])
+    .map((c) => ({
+      ...c,
+      ids: g.items.filter((i) => i.center === c.id).map((i) => i.id),
+    }))
+    .filter((c) => c.ids.length);
+  const foldedCenters = centers.filter((c) => c.folded);
+  const folded = [
+    ...foldedCenters,
+    ...groups.filter(
+      (b) =>
+        b.folded &&
+        !foldedCenters.some((c) => b.ids.some((id) => c.ids.includes(id))),
+    ),
+  ];
+  function unfold(id: string) {
+    const center = foldedCenters.find((c) => c.ids[0] === id);
+    edit(center ? toggleCenter(g, center.id) : toggleGroup(g, id), true);
+  }
   const representative = (id: string) =>
     folded.find((b) => b.ids.includes(id))?.ids[0] ?? id;
   const grouped = (id: string) => folded.find((b) => b.ids[0] === id);
@@ -239,12 +363,14 @@ export function Graph({
     const b = grouped(id);
     return b ? clusterId(b) : id;
   };
-  const displayed = (id: string) =>
-    folded.find((b) => clusterId(b) === id)?.ids[0] ?? id;
+  const displayed = (id: string) => {
+    const group = groups.find((b) => clusterId(b) === id);
+    return representative(group?.ids[0] ?? id);
+  };
   function renderNodes(): BoxNode[] {
     const children: BoxNode[] = g.items
       .filter((i) => representative(i.id) === i.id)
-      .map(({ id, kind: k, x, y }) => {
+      .map(({ id, kind: k, x, y, center, shard }) => {
         const b = grouped(id),
           members = b?.ids ?? [id];
 
@@ -257,6 +383,25 @@ export function Graph({
           data: {
             k,
             group: b?.name,
+            expand: b ? () => unfold(id) : undefined,
+            centerSummary: foldedCenters.some((c) => c.ids[0] === id),
+            rename:
+              b && !foldedCenters.some((c) => c.ids[0] === id)
+                ? (name) => edit(renameGroup(g, id, name), true)
+                : undefined,
+            detail: b
+              ? members
+                  .reduce((v, id) => v + (r.instances[id]?.calls || 0), 0)
+                  .toFixed(1) + " 작업/s"
+              : [
+                  g.centers?.find((c) => c.id === center)?.name,
+                  shard !== undefined ? "샤드 " + (shard + 1) : "",
+                  k !== "user"
+                    ? (r.instances[id]?.calls || 0).toFixed(1) + " RPS"
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
             deleteNode:
               !b && k !== "user" ? () => edit(remove(g, id)) : undefined,
             ops: ops
@@ -268,7 +413,7 @@ export function Graph({
                   : "",
             load: Math.max(...members.map((i) => r.instances[i]?.load || 0)),
             active: members.some((i) => !!r.instances[i]),
-            suffix: b ? " × " + members.length : "",
+            suffix: b ? members.length + "대" : "",
             users:
               (c.daily ? c.dau : c.users).toLocaleString() +
               (c.daily ? " DAU" : "명"),
@@ -279,7 +424,11 @@ export function Graph({
       });
     const frames: BoxNode[] = [];
     for (const b of groups) {
-      if (b.folded) continue;
+      if (
+        b.folded ||
+        foldedCenters.some((c) => b.ids.some((id) => c.ids.includes(id)))
+      )
+        continue;
       const members = children.filter((n) => b.ids.includes(n.id));
       if (members.length < 2) continue;
       const id = "frame-" + b.ids[0];
@@ -311,6 +460,7 @@ export function Graph({
           target: !!from && valid(g, { source: from, target: id }),
           frame: {
             name: b.name,
+            rename: (name) => edit(renameGroup(g, b.ids[0], name), true),
             count: b.ids.length,
             db: members.every((n) => ["db", "rep"].includes(n.data.k)),
             collapse: () => edit(toggleGroup(g, b.ids[0]), true),
@@ -322,7 +472,82 @@ export function Graph({
         child.position = { x: child.position.x - x, y: child.position.y - y };
       }
     }
-    return [...frames, ...children];
+    const centerFrames: BoxNode[] = [];
+    for (const center of centers) {
+      if (center.folded) continue;
+      const roots = [...frames, ...children.filter((n) => !n.parentId)].filter(
+        (n) =>
+          center.ids.includes(n.id) ||
+          groups.some(
+            (b) =>
+              clusterId(b) === n.id &&
+              b.ids.every((id) => center.ids.includes(id)),
+          ),
+      );
+      if (!roots.length) continue;
+      const x = Math.min(...roots.map((n) => n.position.x)) - 30;
+      const y = Math.min(...roots.map((n) => n.position.y)) - 60;
+      const width =
+        Math.max(
+          ...roots.map((n) => n.position.x + Number(n.style?.width ?? 190)),
+        ) -
+        x +
+        30;
+      const height =
+        Math.max(
+          ...roots.map((n) => n.position.y + Number(n.style?.height ?? 170)),
+        ) -
+        y +
+        30;
+      centerFrames.push({
+        id: center.id,
+        type: "cluster",
+        position: { x, y },
+        style: { width, height },
+        dragHandle: ".cluster-head",
+        selectable: false,
+        connectable: false,
+        ariaLabel: center.name,
+        data: {
+          ...roots[0].data,
+          frame: {
+            name: center.name,
+            count: center.ids.length,
+            db: false,
+            center: true,
+            collapse: () => edit(toggleCenter(g, center.id), true),
+          },
+        },
+      });
+      for (const root of roots) {
+        root.parentId = center.id;
+        root.position = { x: root.position.x - x, y: root.position.y - y };
+      }
+    }
+    const decorations: BoxNode[] = (g.decorations ?? []).map((d) => ({
+      id: d.id,
+      type: "box",
+      position: vertical
+        ? { x: d.y * 1.18, y: d.x * 0.71 }
+        : { x: d.x, y: d.y },
+      data: {
+        k: "mq",
+        decoration: d.name,
+        load: 0,
+        suffix: "",
+        users: "",
+        target: false,
+        vertical,
+        active: false,
+        ops: "",
+        deleteNode: () =>
+          edit({
+            ...g,
+            decorations: g.decorations?.filter((v) => v.id !== d.id),
+          }),
+      },
+    }));
+    return [...centerFrames, ...frames, ...children, ...decorations];
   }
   const [nodes, setNodes, onNodesChange] = useNodesState(renderNodes());
   useEffect(() => {
@@ -342,9 +567,24 @@ export function Graph({
     combined.set(id, entry);
   }
   for (const route of g.routes ?? []) {
-    const source = displayed(route.source),
-      target = displayed(route.target),
+    const source = groups.some(
+        (b) =>
+          clusterId(b) === route.source &&
+          !b.folded &&
+          !foldedCenters.some((c) => b.ids.some((id) => c.ids.includes(id))),
+      )
+        ? route.source
+        : displayed(route.source),
+      target = groups.some(
+        (b) =>
+          clusterId(b) === route.target &&
+          !b.folded &&
+          !foldedCenters.some((c) => b.ids.some((id) => c.ids.includes(id))),
+      )
+        ? route.target
+        : displayed(route.target),
       id = "route-" + route.source + "-" + route.target;
+    if (source === target) continue;
     combined.set(id, {
       id,
       source,
@@ -358,10 +598,17 @@ export function Graph({
   function bounds(id: string) {
     const node = nodeIndex.get(id);
     if (!node) return;
-    const parent = node.parentId ? nodeIndex.get(node.parentId) : undefined;
+    let x = node.position.x,
+      y = node.position.y;
+    let parent = node.parentId ? nodeIndex.get(node.parentId) : undefined;
+    while (parent) {
+      x += parent.position.x;
+      y += parent.position.y;
+      parent = parent.parentId ? nodeIndex.get(parent.parentId) : undefined;
+    }
     return {
-      x: node.position.x + (parent?.position.x ?? 0),
-      y: node.position.y + (parent?.position.y ?? 0),
+      x,
+      y,
       width: Number(node.style?.width ?? (node.data.ops ? 168 : 158)),
       height: Number(node.style?.height ?? (node.data.ops ? 124 : 112)),
     };
@@ -440,14 +687,18 @@ export function Graph({
         onNodesChange={onNodesChange}
         deleteKeyCode={null}
         onNodeClick={(ev, node) => {
-          if ((ev.target as Element).closest(".react-flow__handle")) return;
+          if (
+            (ev.target as Element).closest(".react-flow__handle, button, input")
+          )
+            return;
           select("");
           if (node.type === "cluster") return;
           if (grouped(node.id)) {
-            edit(toggleGroup(g, node.id), true);
+            unfold(node.id);
             return;
           }
-          open(g.items.find((i) => i.id === node.id)!);
+          const item = g.items.find((i) => i.id === node.id);
+          if (item) open(item);
         }}
         onNodeDragStop={(_, node) => {
           const original = renderNodes().find((n) => n.id === node.id);
@@ -456,10 +707,16 @@ export function Graph({
             shiftY = node.position.y - original.position.y;
           const dx = vertical ? shiftY / 0.71 : shiftX,
             dy = vertical ? shiftX / 1.18 : shiftY;
-          const ids = groups.find((b) => "frame-" + b.ids[0] === node.id)?.ids;
+          const ids =
+            centers.find(
+              (c) => c.id === node.id || (c.folded && c.ids[0] === node.id),
+            )?.ids ?? groups.find((b) => "frame-" + b.ids[0] === node.id)?.ids;
           edit(
             {
               ...g,
+              decorations: g.decorations?.map((d) =>
+                d.id === node.id ? { ...d, x: d.x + dx, y: d.y + dy } : d,
+              ),
               items: g.items.map((i) =>
                 (ids ? ids.includes(i.id) : representative(i.id) === node.id)
                   ? { ...i, x: i.x + dx, y: i.y + dy }
@@ -515,13 +772,7 @@ export function Graph({
           ) : grouped(chosen.source) || grouped(chosen.target) ? (
             <button
               onClick={() => {
-                edit(
-                  toggleGroup(
-                    g,
-                    grouped(chosen.source) ? chosen.source : chosen.target,
-                  ),
-                  true,
-                );
+                unfold(grouped(chosen.source) ? chosen.source : chosen.target);
                 select("");
               }}
             >

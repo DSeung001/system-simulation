@@ -987,3 +987,93 @@ summary {
   opacity: 1;
   pointer-events: auto;
 }
+
+.component-tooltip {
+  position: fixed;
+  z-index: 10000;
+  width: min(260px, calc(100vw - 80px));
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #172b4d;
+  color: white;
+  box-shadow: 0 4px 16px #10203b24;
+  pointer-events: none;
+  font-size: 12px;
+}
+.component-tooltip strong,
+.component-tooltip span {
+  display: block;
+}
+.component-tooltip span {
+  margin-top: 4px;
+  color: #dbe6fa;
+  line-height: 1.5;
+}
+.architecture-select {
+  max-width: 240px;
+  min-width: 120px;
+}
+.map .bar {
+  flex-wrap: wrap;
+}
+.node-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.box .rename-button {
+  padding: 2px;
+  min-height: 20px;
+  height: 20px;
+  width: 20px;
+  flex-shrink: 0;
+}
+.node-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.box .name-input,
+.cluster-head .name-input {
+  width: 100%;
+  min-width: 0;
+  padding: 3px;
+  font-size: 12px;
+}
+.box small {
+  font-size: 10px;
+  max-width: 100%;
+}
+.cluster-frame.center-frame {
+  border: 2px solid #9ab6b0;
+  background: #e0f0e810;
+  color: #236558;
+}
+@media (max-width: 600px) {
+  .architecture-select {
+    max-width: 190px;
+    font-size: 11px;
+  }
+}
+.box .node-expand {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 21px;
+  height: 21px;
+  min-height: 0;
+  padding: 0;
+}
+.box.bundle {
+  gap: 3px;
+}
+.box.bundle .glyph svg {
+  width: 20px;
+  height: 20px;
+}
+.box small {
+  text-align: center;
+}

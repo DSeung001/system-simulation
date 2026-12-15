@@ -1,0 +1,137 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { architecture } from "../architecture.ts";
+import { initial, simulate } from "../model.ts";
+import {
+  validateDiagram,
+  toggleCenter,
+  toggleGroup,
+  renameGroup,
+  remove,
+  configure,
+  resolved,
+} from "../topology.ts";
+const base = {
+  ...initial,
+  users: 200,
+  remote: 40,
+  hit: 0,
+  edge: 0,
+  static: 20,
+};
+
+test("5개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다", () => {
+  for (let stage = 1; stage <= 5; stage++) {
+    const c = architecture(base, stage);
+    validateDiagram(c.graph);
+    assert.equal(c.graph.stage, stage);
+    for (const key of Object.keys(base).filter(
+      (k) => !["nodes", "graph"].includes(k),
+    ))
+      assert.deepEqual(c[key], base[key]);
+    assert.equal(simulate(c).missing, 0);
+    assert.deepEqual(simulate(c), simulate(JSON.parse(JSON.stringify(c))));
+    assert.equal(c.nodes.web, stage >= 4 ? 4 : 2);
+    assert.equal(c.nodes.rep, stage >= 4 ? 2 : stage >= 2 ? 1 : 0);
+  }
+});
+
+test("센터·클러스터 접기와 이름 변경, 표시 전용 블록은 계산을 바꾸지 않는다", () => {
+  const c = architecture(base, 5),
+    g = c.graph;
+  const edited = renameGroup(
+    toggleGroup(toggleCenter(g, "dc-0"), g.groups[0].ids[0]),
+    g.groups[0].ids[0],
+    "  주문 웹  ",
+  );
+  assert.equal(edited.groups[0].name, "주문 웹");
+  assert.deepEqual(resolved(edited), resolved(g));
+  assert.deepEqual(simulate(configure(c, edited)), simulate(c));
+  assert.deepEqual(simulate(architecture(base, 4)), simulate(c));
+  assert.equal(renameGroup(g, g.groups[0].ids[0], " "), g);
+  assert.equal(renameGroup(g, g.groups[0].ids[0], "x".repeat(25)), g);
+  validateDiagram(edited);
+});
+
+test("지역 진입과 샤드 소유권, 읽기·쓰기·복제 분리", () => {
+  const c = architecture({ ...base, static: 0, remote: 0, skew: 0 }, 4);
+  const reads = simulate({ ...c, read: 100 }),
+    writes = simulate({ ...c, read: 0 });
+  for (const db of c.graph.items.filter((v) => v.kind === "db")) {
+    const rep = c.graph.items.find(
+      (v) => v.kind === "rep" && v.shard === db.shard,
+    );
+    assert.ok(writes.operations[db.id].write > 0);
+    assert.equal(
+      writes.operations[rep.id].copy,
+      writes.operations[db.id].write,
+    );
+    assert.equal(writes.operations[rep.id].write, 0);
+    assert.equal(reads.operations[rep.id].read, writes.operations[db.id].write);
+  }
+  const lbs = c.graph.items.filter((v) => v.kind === "lb");
+  assert.ok(reads.instances[lbs[0].id].calls > 0);
+  assert.equal(reads.instances[lbs[1].id], undefined);
+  const foreign = simulate({ ...c, remote: 100, read: 100 });
+  assert.ok(foreign.instances[lbs[1].id].calls > 0);
+  assert.equal(foreign.instances[lbs[0].id], undefined);
+  const concentrated = simulate({ ...c, skew: 100, read: 0 });
+  const dbs = c.graph.items.filter((v) => v.kind === "db");
+  assert.ok(concentrated.operations[dbs[0].id].write > 0);
+  assert.equal(concentrated.operations[dbs[1].id], undefined);
+  const local = simulate({ ...c, skew: 100, remote: 0, read: 0 });
+  const distant = simulate({ ...c, skew: 100, remote: 100, read: 0 });
+  assert.ok(Math.abs(distant.avg - local.avg - c.lat[12] / 1e6) < 1e-6);
+});
+
+test("부 DB 삭제·복제 연결 해제 시 같은 샤드 주 DB로 조회하고 경로 누락은 실패한다", () => {
+  const c = architecture({ ...base, static: 0, read: 100 }, 4);
+  const rep = c.graph.items.find((v) => v.kind === "rep" && v.shard === 0);
+  const db = c.graph.items.find((v) => v.kind === "db" && v.shard === 0);
+  const removed = remove(c.graph, rep.id);
+  validateDiagram(removed);
+  const r = simulate(configure(c, removed));
+  assert.equal(r.missing, 0);
+  assert.ok(r.operations[db.id].read > 0);
+  const detached = {
+    ...c.graph,
+    links: c.graph.links.filter(
+      (l) => !(l.source === db.id && l.target === rep.id),
+    ),
+  };
+  assert.ok(simulate(configure(c, detached)).operations[db.id].read > 0);
+  const broken = {
+    ...c.graph,
+    links: c.graph.links.filter(
+      (l) => ![db.id, rep.id].includes(l.target) || l.source === db.id,
+    ),
+  };
+  assert.ok(simulate(configure(c, broken)).missing > 0);
+});
+
+test("추가 메타데이터의 잘못된 참조와 표시 블록 연결은 거부한다", () => {
+  const g = architecture(base, 5).graph;
+  assert.throws(() =>
+    validateDiagram({
+      ...g,
+      items: g.items.map((i, n) => (n === 1 ? { ...i, center: "missing" } : i)),
+    }),
+  );
+  assert.throws(() =>
+    validateDiagram({
+      ...g,
+      links: [...g.links, { source: "n0", target: "dec-0" }],
+    }),
+  );
+  assert.throws(() =>
+    validateDiagram({ ...g, decorations: [{ ...g.decorations[0], x: NaN }] }),
+  );
+});
+
+test("샤드 전체를 삭제해도 다른 샤드로 소유권이 바뀌지 않는다", () => {
+  const c = architecture({ ...base, static: 0, read: 0 }, 4);
+  let g = c.graph;
+  for (const i of g.items.filter((i) => i.shard === 1)) g = remove(g, i.id);
+  const r = simulate(configure(c, g));
+  assert.ok(r.missing > 45 && r.missing < 55);
+});

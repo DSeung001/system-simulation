@@ -1,10 +1,21 @@
 import type { Config, Key } from "./model.ts";
 export type Kind = Key | "user";
 export type Point = { x: number; y: number };
-export type Item = Point & { id: string; kind: Kind };
+export type Item = Point & {
+  id: string;
+  kind: Kind;
+  center?: string;
+  shard?: number;
+};
 export type Link = { source: string; target: string };
 export type Bundle = { name: string; ids: string[]; folded: boolean };
+export type Center = { id: string; name: string; folded: boolean };
+export type Decoration = Point & { id: string; name: string };
 export type Diagram = {
+  stage?: number;
+  shards?: number[];
+  centers?: Center[];
+  decorations?: Decoration[];
   routes?: Link[];
   groups?: Bundle[];
   items: Item[];
@@ -14,12 +25,13 @@ const destinations: Record<Kind, Kind[]> = {
   user: ["cdn", "lb", "web", "app", "store"],
   cdn: ["lb", "web", "app", "store"],
   lb: ["web", "app"],
-  web: ["app", "cache", "db", "nosql", "mq", "rep", "store"],
-  app: ["cache", "db", "nosql", "mq", "rep", "store"],
-  cache: ["db", "rep", "nosql"],
+  web: ["app", "cache", "db", "nosql", "mq", "rep", "store", "router"],
+  app: ["cache", "db", "nosql", "mq", "rep", "store", "router"],
+  cache: ["db", "rep", "nosql", "router"],
+  router: ["db", "rep"],
   db: ["rep"],
   mq: ["worker"],
-  worker: ["db", "nosql", "store"],
+  worker: ["db", "nosql", "store", "router"],
   rep: [],
   nosql: [],
   store: [],
@@ -76,7 +88,7 @@ export function validateDiagram(g: Diagram) {
   if (
     !Array.isArray(g.items) ||
     !Array.isArray(g.links) ||
-    g.items.length > 177 ||
+    g.items.length > 193 ||
     g.links.length > 5000 ||
     g.items.filter((i) => i.kind === "user").length !== 1
   )
@@ -92,6 +104,71 @@ export function validateDiagram(g: Diagram) {
     )
       throw Error();
     ids.add(v.id);
+  }
+  if (
+    g.stage !== undefined &&
+    (!Number.isInteger(g.stage) || g.stage < 1 || g.stage > 5)
+  )
+    throw Error();
+  if (
+    g.shards !== undefined &&
+    (!Array.isArray(g.shards) ||
+      !g.shards.length ||
+      g.shards.length > 16 ||
+      new Set(g.shards).size !== g.shards.length ||
+      g.shards.some((s) => !Number.isInteger(s) || s < 0 || s > 15))
+  )
+    throw Error();
+  if (g.centers !== undefined) {
+    if (!Array.isArray(g.centers) || g.centers.length > 16) throw Error();
+    const centers = new Set<string>();
+    for (const c of g.centers) {
+      if (
+        typeof c.id !== "string" ||
+        !/^dc-\d+$/.test(c.id) ||
+        centers.has(c.id) ||
+        typeof c.name !== "string" ||
+        !c.name.trim() ||
+        c.name.length > 24 ||
+        typeof c.folded !== "boolean"
+      )
+        throw Error();
+      centers.add(c.id);
+    }
+  }
+  for (const i of g.items) {
+    if (
+      i.center !== undefined &&
+      (!g.centers?.some((c) => c.id === i.center) || i.kind === "user")
+    )
+      throw Error();
+    if (
+      i.shard !== undefined &&
+      (!Number.isInteger(i.shard) ||
+        i.shard < 0 ||
+        i.shard > 15 ||
+        (g.shards && !g.shards.includes(i.shard)) ||
+        !["db", "rep"].includes(i.kind))
+    )
+      throw Error();
+  }
+  if (g.decorations !== undefined) {
+    if (!Array.isArray(g.decorations) || g.decorations.length > 32)
+      throw Error();
+    const seen = new Set<string>();
+    for (const d of g.decorations) {
+      if (
+        typeof d.id !== "string" ||
+        !/^dec-\d+$/.test(d.id) ||
+        seen.has(d.id) ||
+        typeof d.name !== "string" ||
+        !d.name.trim() ||
+        d.name.length > 24 ||
+        ![d.x, d.y].every((v) => Number.isFinite(v) && Math.abs(v) < 1e6)
+      )
+        throw Error();
+      seen.add(d.id);
+    }
   }
   const seen = new Set<string>();
   if (g.groups !== undefined) {
@@ -174,11 +251,17 @@ export function diagram(c: Config): Diagram {
   const mq = add("mq", origin, 130);
   const writers = n.mq ? add("worker", mq, 155) : origin;
   const readers = n.cache ? cache : origin;
-  const dbSources = [...new Set([...writers, ...readers])];
+  const sources = [...new Set([...writers, ...readers])];
+  const dispatch = n.router ? add("router", sources) : [];
+  const dbSources = dispatch.length ? dispatch : sources;
   if (n.web > 1) x += 155;
   const db = add("db", dbSources, n.rep ? 100 : 0);
   if (n.rep) x -= 245;
-  add("rep", [...readers, ...db], -100 - 75 * (n.rep + n.db - 2));
+  add(
+    "rep",
+    [...(dispatch.length ? dispatch : readers), ...db],
+    -100 - 75 * (n.rep + n.db - 2),
+  );
   add("nosql", dbSources, 120);
   const groups: Bundle[] = [];
   if (web.length > 1)
@@ -212,6 +295,7 @@ export function configure(c: Config, g: Diagram): Config {
 }
 export function remove(g: Diagram, id: string): Diagram {
   return regroup(g, {
+    ...g,
     groups: g.groups
       ?.map((b) => ({ ...b, ids: b.ids.filter((i) => i !== id) }))
       .filter((b) => b.ids.length > 1),
@@ -247,7 +331,16 @@ export function insert(
     y += 150;
   const next: Diagram = {
     ...g,
-    items: [...g.items, { id, kind, x, y }],
+    items: [
+      ...g.items,
+      {
+        id,
+        kind,
+        x,
+        y,
+        ...(auto && copy ? { center: copy.center, shard: copy.shard } : {}),
+      },
+    ],
     links: [...g.links],
   };
   function link(source: string, target: string) {
@@ -298,6 +391,8 @@ export function attachReplica(g: Diagram, primary: string): Diagram {
   if (next === g) return g;
   const rep = next.items.at(-1)!;
   const db = g.items.find((v) => v.id === primary)!;
+  rep.center = db.center;
+  rep.shard = db.shard;
   rep.x = db.x;
   rep.y = db.y - 200;
   while (
@@ -414,4 +509,21 @@ export function regroup(
         if (valid(next, p)) next.links.push(p);
   }
   return next;
+}
+
+export function renameGroup(g: Diagram, id: string, name: string): Diagram {
+  const value = name.trim();
+  if (!value || value.length > 24) return g;
+  return {
+    ...g,
+    groups: g.groups?.map((b) => (b.ids[0] === id ? { ...b, name: value } : b)),
+  };
+}
+export function toggleCenter(g: Diagram, id: string): Diagram {
+  return {
+    ...g,
+    centers: g.centers?.map((c) =>
+      c.id === id ? { ...c, folded: !c.folded } : c,
+    ),
+  };
 }

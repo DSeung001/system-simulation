@@ -1,3 +1,5 @@
+import { architecture, stages, descriptions } from "./architecture.ts";
+import { createPortal } from "react-dom";
 import { GroupEditor } from "./groups.tsx";
 import { attachReplica, pairs } from "./topology.ts";
 import {
@@ -81,6 +83,11 @@ const settings = {
 } as const;
 type Field = keyof typeof settings;
 function validate(v: Config) {
+  v = {
+    ...v,
+    nodes: { ...v.nodes, router: v.nodes.router ?? initial.nodes.router },
+    slots: { ...v.slots, router: v.slots.router ?? initial.slots.router },
+  };
   for (const k of Object.keys(settings) as Field[]) {
     const [, min, max] = settings[k];
     if (!Number.isFinite(v[k]) || v[k] < min || v[k] > max) throw Error();
@@ -108,7 +115,7 @@ function validate(v: Config) {
   }
   return v;
 }
-function load() {
+function load(): Config {
   try {
     return validate(JSON.parse(localStorage.getItem("scale-v1")!));
   } catch {
@@ -195,6 +202,9 @@ function App() {
     ),
     [run, play] = useState(true),
     [large, expand] = useState(false);
+  const [tip, tooltip] = useState<{ id: string; x: number; y: number } | null>(
+    null,
+  );
   const [state, update] = useState<{
     result: Result;
     curve: number[][];
@@ -231,6 +241,18 @@ function App() {
   function patch(p: Partial<Config>) {
     set({ ...c, ...p });
   }
+  useEffect(() => {
+    const hide = () => tooltip(null);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, []);
+  useEffect(() => {
+    tooltip(null);
+  }, [page]);
   const g = diagram(c);
   const previous = old
     ? configure(old.config, diagram(old.config)).nodes
@@ -238,7 +260,7 @@ function App() {
   const current = configure(c, g).nodes;
   function edit(next: Diagram, move = false) {
     if (!move) save(state);
-    set(configure(c, next));
+    set(configure(c, move ? next : { ...next, stage: undefined }));
   }
   function change(id: Key, v: number) {
     let next = g;
@@ -490,6 +512,27 @@ function App() {
                   <Lightbulb />
                   개선사항 추천
                 </button>
+                <select
+                  className="architecture-select"
+                  disabled={busy}
+                  aria-label="아키텍처 단계"
+                  value={g.stage ?? ""}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    save(state);
+                    pick("");
+                    set(architecture(c, Number(e.target.value)));
+                  }}
+                >
+                  <option value="">
+                    {c.graph ? "사용자 구성" : "단계 선택"}
+                  </option>
+                  {stages.map((name, i) => (
+                    <option key={name} value={i + 1}>
+                      {i + 1}. {name}
+                    </option>
+                  ))}
+                </select>
                 {old && (
                   <button title="전후 비교" onClick={() => show("compare")}>
                     <GitCompare />
@@ -514,7 +557,30 @@ function App() {
                         type="button"
                         key={id}
                         aria-label={names[id] + " 추가"}
-                        title={names[id] + (full ? " · 최대 16대" : " 추가")}
+                        aria-describedby={
+                          tip?.id === id ? "component-tooltip" : undefined
+                        }
+                        onMouseEnter={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          tooltip({
+                            id,
+                            x: rect.right + 10,
+                            y: Math.min(rect.top, window.innerHeight - 100),
+                          });
+                        }}
+                        onMouseLeave={() => tooltip(null)}
+                        onFocus={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          tooltip({
+                            id,
+                            x: rect.right + 10,
+                            y: Math.min(rect.top, window.innerHeight - 100),
+                          });
+                        }}
+                        onBlur={() => tooltip(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") tooltip(null);
+                        }}
                         aria-disabled={full}
                         onClick={() => {
                           if (!full) edit(insert(g, id));
@@ -527,13 +593,58 @@ function App() {
                   <button
                     type="button"
                     className="clear-tools"
-                    title="구성 비우기"
                     aria-label="구성 비우기"
+                    aria-describedby={
+                      tip?.id === "clear" ? "component-tooltip" : undefined
+                    }
+                    onMouseEnter={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      tooltip({
+                        id: "clear",
+                        x: rect.right + 10,
+                        y: Math.min(rect.top, window.innerHeight - 100),
+                      });
+                    }}
+                    onMouseLeave={() => tooltip(null)}
+                    onFocus={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      tooltip({
+                        id: "clear",
+                        x: rect.right + 10,
+                        y: Math.min(rect.top, window.innerHeight - 100),
+                      });
+                    }}
+                    onBlur={() => tooltip(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") tooltip(null);
+                    }}
                     onClick={() => show("add")}
                   >
                     <Trash2 />
                   </button>
                 </aside>
+                {tip &&
+                  createPortal(
+                    <div
+                      id="component-tooltip"
+                      role="tooltip"
+                      className="component-tooltip"
+                      style={{ left: tip.x, top: tip.y }}
+                    >
+                      <strong>
+                        {tip.id === "clear"
+                          ? "구성 비우기"
+                          : names[tip.id] + " 추가"}
+                        {current[tip.id as Key] >= 16 ? " · 최대 16대" : ""}
+                      </strong>
+                      <span>
+                        {tip.id === "clear"
+                          ? "사용자를 제외한 모든 요소와 연결을 비웁니다."
+                          : descriptions[tip.id]}
+                      </span>
+                    </div>,
+                    document.body,
+                  )}
                 <Graph
                   c={c}
                   r={r}
@@ -726,7 +837,8 @@ function App() {
           {page === "user" && (
             <>
               {range("remote")}
-              {toggle("region", "단일 데이터센터", "해외 센터 추가")}
+              {!g.centers?.length &&
+                toggle("region", "단일 데이터센터", "해외 센터 추가")}
               {range("base")}
               {range("cpu")}
               {range("skew")}
@@ -735,8 +847,9 @@ function App() {
               {range("edge")}
               {toggle("ssd", "HDD", "SSD")}
               <p>
-                해외 센터는 장거리 왕복을 기본 왕복으로 대체합니다. 샤드 고정
-                비율을 제외한 요청은 균등 분배됩니다.
+                {g.centers?.length
+                  ? "해외 요청 비율로 진입 센터를 선택하고 사용자 키로 소유 샤드에 전달합니다. 센터 간 이동에는 해외 왕복 시간이 추가됩니다."
+                  : "해외 센터는 장거리 왕복을 기본 왕복으로 대체합니다. 샤드 고정 비율을 제외한 요청은 균등 분배됩니다."}
               </p>
             </>
           )}
@@ -807,7 +920,21 @@ function App() {
             <GroupEditor
               g={g}
               apply={(next) => {
-                edit(next, true);
+                const memberships = (graph: Diagram) =>
+                  (graph.groups ?? [])
+                    .map((b) => [...b.ids].sort().join(","))
+                    .sort()
+                    .join("|");
+                edit(
+                  {
+                    ...next,
+                    stage:
+                      memberships(g) === memberships(next)
+                        ? g.stage
+                        : undefined,
+                  },
+                  true,
+                );
                 show("");
               }}
             />

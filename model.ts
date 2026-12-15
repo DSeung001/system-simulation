@@ -21,6 +21,7 @@ export const times = [
 ];
 export const names: Record<string, string> = {
   user: "사용자",
+  router: "샤드 라우터",
   cdn: "CDN",
   lb: "로드 밸런서",
   web: "웹 서버",
@@ -29,7 +30,7 @@ export const names: Record<string, string> = {
   db: "주 DB",
   rep: "부 DB",
   nosql: "NoSQL",
-  store: "객체 스토리지",
+  store: "스토리지",
   mq: "메시지 큐",
   worker: "워커",
 };
@@ -65,6 +66,7 @@ export const initial = {
     store: 0,
     mq: 0,
     worker: 2,
+    router: 0,
   },
   slots: {
     cdn: 128,
@@ -78,6 +80,7 @@ export const initial = {
     store: 64,
     mq: 8,
     worker: 8,
+    router: 32,
   },
 };
 export type Config = typeof initial & { graph?: Diagram };
@@ -148,6 +151,14 @@ export function simulate(c: Config, limit = 15000) {
     results: number[] = [];
   const g = diagram(c),
     { out, root } = router(g);
+  const explicitCenters = !!g.centers?.length;
+  const shardIds =
+    g.shards ??
+    [
+      ...new Set(
+        g.items.filter((v) => v.shard !== undefined).map((v) => v.shard!),
+      ),
+    ].sort((a, b) => a - b);
   const operations: Record<
     string,
     { read: number; write: number; copy: number }
@@ -198,22 +209,29 @@ export function simulate(c: Config, limit = 15000) {
 
     let bg = false,
       at = root;
-    function add(ms: number, formula: string, unit = at) {
+    function add(ms: number, formula: string, unit = at, displayName?: string) {
       const id = unit.kind === "user" ? "" : unit.kind;
-      const name = id
-        ? names[id]
-        : "클라이언트 통신";
+      const name = displayName ?? (id ? names[id] : "클라이언트 통신");
       tr.steps.push({
         id,
         instance: unit.id,
         ms,
         formula,
-        name,
+        name: unit.center
+          ? `${name} · ${g.centers?.find((c) => c.id === unit.center)?.name}${unit.shard !== undefined ? " · 샤드 " + (unit.shard + 1) : ""}`
+          : name,
         wait: 0,
         async: bg,
       });
     }
-    const far = rand() * 100 < c.remote && !c.region,
+    const overseas = rand() * 100 < c.remote;
+    const entryCenter = g.centers?.[overseas ? 1 : 0]?.id;
+    const userKey = Math.imul(i + 1, 2654435761) >>> 0;
+    const shard =
+      userKey % 100 < c.skew
+        ? shardIds[0]
+        : shardIds[userKey % (shardIds.length || 1)];
+    const far = overseas && !c.region && !explicitCenters,
       asset = rand() * 100 < c.static,
       read = rand() * 100 < c.read;
     const edgeHit = rand() * 100 < c.edge,
@@ -228,8 +246,18 @@ export function simulate(c: Config, limit = 15000) {
       const priorities: Kind[] = asset
         ? ["cdn", "store", "lb", "web", "app"]
         : read
-          ? ["lb", "web", "app", "cache", "rep", ...storage, "cdn"]
-          : ["lb", "web", "app", "mq", "worker", ...storage, "cdn", "store"];
+          ? ["lb", "web", "app", "cache", "router", "rep", ...storage, "cdn"]
+          : [
+              "lb",
+              "web",
+              "app",
+              "mq",
+              "worker",
+              "router",
+              ...storage,
+              "cdn",
+              "store",
+            ];
       let kind = priorities.find((k) => paths[k]?.length);
       if (!kind) {
         if (asset && (at.kind === "web" || at.kind === "app")) {
@@ -244,7 +272,30 @@ export function simulate(c: Config, limit = 15000) {
         break;
       }
       let candidates = paths[kind]!;
-      if (kind === "rep" && paths.db) {
+      if (explicitCenters && kind === "lb")
+        candidates = candidates.filter((v) => v.center === entryCenter);
+      if (at.kind === "router" && (kind === "db" || kind === "rep")) {
+        const primaries = (paths.db ?? []).filter((v) => v.shard === shard);
+        candidates = candidates.filter(
+          (v) =>
+            v.shard === shard &&
+            (kind !== "rep" ||
+              primaries.some((p) => out[p.id].rep?.includes(v))),
+        );
+        if (!candidates.length && kind === "rep") {
+          kind = "db";
+          candidates = (paths.db ?? []).filter((v) => v.shard === shard);
+        }
+      }
+      if (!candidates.length) {
+        missing++;
+        failed++;
+        tr.failed = true;
+        tr.kind = "연결 누락";
+        traces[tr.kind] ??= tr;
+        break;
+      }
+      if (kind === "rep" && paths.db && at.kind !== "router") {
         const primary =
           paths.db[
             rand() * 100 < c.skew ? 0 : Math.floor(rand() * paths.db.length)
@@ -259,6 +310,7 @@ export function simulate(c: Config, limit = 15000) {
         }
       }
       const source = at.id;
+      const sourceCenter = at.center;
       at =
         candidates[
           kind === "db" && rand() * 100 < c.skew
@@ -267,6 +319,13 @@ export function simulate(c: Config, limit = 15000) {
         ];
       const edge = source + "-" + at.id;
       flows[edge] = (flows[edge] || 0) + rps / count;
+      if (sourceCenter && at.center && sourceCenter !== at.center)
+        add(
+          t[12],
+          `${g.centers?.find((c) => c.id === sourceCenter)?.name} → ${g.centers?.find((c) => c.id === at.center)?.name} 왕복`,
+          { ...at, kind: "user" },
+          "센터 간 통신",
+        );
       switch (kind) {
         case "cdn":
           add(mb * t[7] + t[6], "메모리 읽기 + 2 KB 전송");
@@ -275,6 +334,14 @@ export function simulate(c: Config, limit = 15000) {
             tr.kind = "CDN 적중";
             tr.steps[0].ms = c.base + transfer;
           }
+          break;
+        case "router":
+          add(
+            t[6] + t[3] * 100,
+            shard !== undefined
+              ? `사용자 키 ${userKey} → 샤드 ${shard + 1} · 2 KB 전송 + 잠금 100회`
+              : "2 KB 전송 + 잠금 100회",
+          );
           break;
         case "lb":
           add(t[6] + t[3] * 100, "2 KB 전송 + 잠금 100회");
@@ -325,6 +392,8 @@ export function simulate(c: Config, limit = 15000) {
           record(at.id, op);
           record(edge, op);
           if (read) tr.kind = names[kind] + " 읽기";
+          if (at.shard !== undefined)
+            tr.kind += ` · ${g.centers?.find((c) => c.id === at.center)?.name ?? ""} · 샤드 ${at.shard + 1}`;
           add(
             t[8] + disk + transfer,
             (read ? "읽기" : "쓰기") + " · 내부 왕복 + 저장장치 I/O + 전송",

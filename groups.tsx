@@ -123,7 +123,7 @@ export function GroupEditor({
               const b = {
                 ids,
                 name: name.trim() || "클러스터 " + (groups.length + 1),
-                folded: false,
+                folded: editing >= 0 ? groups[editing].folded : false,
               };
               apply(
                 regroup(
