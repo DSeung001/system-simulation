@@ -410,7 +410,7 @@ export function Graph({
   });
   const chosen = edges.find((e) => e.id === del);
   return (
-    <div className="sandbox" ref={ref}>
+    <div className={from ? "sandbox connecting" : "sandbox"} ref={ref}>
       <ReactFlow
         key={
           size + nodes.map((n) => n.id + n.data.k + (n.data.group || "")).join()

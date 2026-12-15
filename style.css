@@ -919,3 +919,14 @@ summary {
 .canvas .react-flow__edge-text {
   cursor: pointer;
 }
+
+.sandbox .react-flow__handle:not(.edge-anchor) {
+  opacity: 0;
+}
+.sandbox:not(.connecting) .react-flow__node:hover .react-flow__handle.source:not(.edge-anchor),
+.sandbox:not(.connecting) .react-flow__node:focus-visible .react-flow__handle.source:not(.edge-anchor),
+.sandbox.connecting .react-flow__handle.connectingfrom:not(.edge-anchor),
+.sandbox.connecting .eligible .react-flow__handle.target:not(.edge-anchor),
+.sandbox.connecting .react-flow__handle.target.ready {
+  opacity: 1;
+}

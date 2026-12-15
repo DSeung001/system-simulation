@@ -524,7 +524,7 @@ function App() {
                 <small className="guide">
                   {r.missing > 0
                     ? "경로 누락 " + fmt(r.missing) + "% · 연결을 확인하세요"
-                    : "사각 포트는 클러스터, 원형 포트는 개별 서버입니다. 파란 포트를 빈 포트로 끌어 연결하세요."}
+                    : "요소에 마우스를 올려 출력점을 표시한 뒤, 연결할 요소의 입력점으로 드래그하세요."}
                 </small>
                 <span>● 정상</span>
                 <span>● 주의 ≥ 80%</span>
