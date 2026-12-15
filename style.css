@@ -1077,3 +1077,13 @@ summary {
 .box small {
   text-align: center;
 }
+
+.history-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.history-controls button {
+  white-space: nowrap;
+}

@@ -1,3 +1,4 @@
+import { historyReducer, type History } from "./history.ts";
 import { architecture, stages, descriptions } from "./architecture.ts";
 import { createPortal } from "react-dom";
 import { GroupEditor } from "./groups.tsx";
@@ -10,7 +11,7 @@ import {
   configure,
   type Diagram,
 } from "./topology.ts";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ChevronDown,
@@ -33,6 +34,7 @@ import {
   Download,
   Upload,
   Undo2,
+  Redo2,
   ChartSpline,
   GitCompare,
   ChevronRight,
@@ -195,13 +197,62 @@ const units = ["RPS", "ms", "ms", "%"];
 function App() {
   const [traffic, fold] = useState(false),
     [selected, pick] = useState(""),
-    [c, set] = useState(load),
     [page, show] = useState(""),
-    [scenario, choose] = useState(
-      Number(localStorage.getItem("scale-scenario")) || 0,
-    ),
     [run, play] = useState(true),
     [large, expand] = useState(false);
+  const [history, dispatch] = useReducer(
+    historyReducer<{ config: Config; scenario: number }>,
+    undefined,
+    (): History<{ config: Config; scenario: number }> => ({
+      past: [],
+      present: {
+        config: load(),
+        scenario: Number(localStorage.getItem("scale-scenario")) || 0,
+      },
+      future: [],
+    }),
+  );
+  const { config: c, scenario } = history.present;
+  const gesture = useRef(0);
+  function set(config: Config, group?: string, nextScenario = scenario) {
+    dispatch({ type: "set", value: { config, scenario: nextScenario }, group });
+  }
+  function travel(type: "undo" | "redo") {
+    dispatch({ type });
+    pick("");
+    show("");
+  }
+  useEffect(() => {
+    localStorage.setItem("scale-scenario", String(scenario));
+  }, [scenario]);
+  useEffect(() => {
+    const keydown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.altKey ||
+        !(e.ctrlKey || e.metaKey) ||
+        e.key.toLowerCase() !== "z"
+      )
+        return;
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest(
+          'input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable]:not([contenteditable="false"])',
+        )
+      )
+        return;
+      e.preventDefault();
+      travel(e.shiftKey ? "redo" : "undo");
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, []);
+  useEffect(() => {
+    pick((current) =>
+      diagram(c).items.some((i) => i.id === current) ? current : "",
+    );
+  }, [c]);
   const [tip, tooltip] = useState<{ id: string; x: number; y: number } | null>(
     null,
   );
@@ -238,8 +289,8 @@ function App() {
     busy = state.config !== c,
     rec = suggest(c, r),
     node = page as Key;
-  function patch(p: Partial<Config>) {
-    set({ ...c, ...p });
+  function patch(p: Partial<Config>, group?: string) {
+    set({ ...c, ...p }, group);
   }
   useEffect(() => {
     const hide = () => tooltip(null);
@@ -305,10 +356,19 @@ function App() {
           max={end}
           step={log ? 0.01 : id === "rate" ? 0.1 : 1}
           value={value}
+          onPointerDown={() => {
+            gesture.current++;
+          }}
+          onBlur={() => {
+            gesture.current++;
+          }}
           onChange={(e) =>
-            patch({
-              [id]: log ? Math.round(10 ** +e.target.value) : +e.target.value,
-            })
+            patch(
+              {
+                [id]: log ? Math.round(10 ** +e.target.value) : +e.target.value,
+              },
+              `range-${id}-${gesture.current}`,
+            )
           }
         />
         {log && id !== "size" && (
@@ -433,9 +493,7 @@ function App() {
             aria-label="학습 시나리오"
             value={scenario}
             onChange={(e) => {
-              choose(+e.target.value);
-              localStorage.setItem("scale-scenario", e.target.value);
-              set(preset(+e.target.value));
+              set(preset(+e.target.value), undefined, +e.target.value);
               save(null);
             }}
           >
@@ -449,6 +507,24 @@ function App() {
             <RotateCcw />
             초기화
           </button>
+          <div className="history-controls" role="group" aria-label="편집 기록">
+            <button
+              aria-label="실행 취소"
+              title="뒤로 · 실행 취소 (Ctrl/Cmd+Z)"
+              disabled={!history.past.length}
+              onClick={() => travel("undo")}
+            >
+              <Undo2 /> 실행 취소
+            </button>
+            <button
+              aria-label="다시 실행"
+              title="앞으로 · 다시 실행 (Ctrl/Cmd+Shift+Z)"
+              disabled={!history.future.length}
+              onClick={() => travel("redo")}
+            >
+              <Redo2 /> 다시 실행
+            </button>
+          </div>
           <button
             className="primary"
             title="요청 흐름 애니메이션 제어"
@@ -528,7 +604,7 @@ function App() {
                     {c.graph ? "사용자 구성" : "단계 선택"}
                   </option>
                   {stages.map((name, i) => (
-                    <option key={name} value={i + 1}>
+                    <option key={name} value={i}>
                       {i + 1}. {name}
                     </option>
                   ))}

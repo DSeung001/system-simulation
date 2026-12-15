@@ -5,6 +5,7 @@ import { initial, simulate } from "../model.ts";
 import {
   validateDiagram,
   toggleCenter,
+  toggleOperations,
   toggleGroup,
   renameGroup,
   remove,
@@ -20,8 +21,8 @@ const base = {
   static: 20,
 };
 
-test("5개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다", () => {
-  for (let stage = 1; stage <= 5; stage++) {
+test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다", () => {
+  for (let stage = 0; stage <= 5; stage++) {
     const c = architecture(base, stage);
     validateDiagram(c.graph);
     assert.equal(c.graph.stage, stage);
@@ -31,7 +32,7 @@ test("5개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다"
       assert.deepEqual(c[key], base[key]);
     assert.equal(simulate(c).missing, 0);
     assert.deepEqual(simulate(c), simulate(JSON.parse(JSON.stringify(c))));
-    assert.equal(c.nodes.web, stage >= 4 ? 4 : 2);
+    assert.equal(c.nodes.web, stage >= 4 ? 4 : stage === 0 ? 1 : 2);
     assert.equal(c.nodes.rep, stage >= 4 ? 2 : stage >= 2 ? 1 : 0);
   }
 });
@@ -134,4 +135,22 @@ test("샤드 전체를 삭제해도 다른 샤드로 소유권이 바뀌지 않�
   for (const i of g.items.filter((i) => i.shard === 1)) g = remove(g, i.id);
   const r = simulate(configure(c, g));
   assert.ok(r.missing > 45 && r.missing < 55);
+});
+
+test("단일 서버는 로드 밸런서 없이 웹 서버와 DB로 시작한다", () => {
+  const c = architecture(base, 0);
+  assert.equal(c.nodes.lb, 0);
+  assert.equal(c.nodes.app, 0);
+  assert.equal(c.nodes.web, 1);
+  assert.equal(c.nodes.db, 1);
+  assert.equal(c.graph.groups.length, 0);
+});
+test("운영 묶음의 접힘 상태를 저장하며 계산에는 참여하지 않는다", () => {
+  const c = architecture(base, 5);
+  assert.equal(c.graph.operations.folded, true);
+  assert.equal(c.graph.decorations.length, 4);
+  const expanded = toggleOperations(c.graph);
+  validateDiagram(JSON.parse(JSON.stringify(expanded)));
+  assert.equal(expanded.operations.folded, false);
+  assert.deepEqual(simulate(configure(c, expanded)), simulate(c));
 });

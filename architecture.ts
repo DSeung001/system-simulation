@@ -2,6 +2,7 @@ import { type Config } from "./model.ts";
 import { configure, type Diagram, type Item, type Kind } from "./topology.ts";
 
 export const stages = [
+  "단일 서버",
   "수평 확장",
   "주·부 DB",
   "캐시·CDN·스토리지",
@@ -23,7 +24,7 @@ export const descriptions: Record<string, string> = {
   router: "사용자 키에 맞는 데이터 샤드로 요청을 보냅니다.",
 };
 export function architecture(c: Config, stage: number): Config {
-  if (!Number.isInteger(stage) || stage < 1 || stage > 5)
+  if (!Number.isInteger(stage) || stage < 0 || stage > 5)
     throw Error("잘못된 단계");
   const g: Diagram = {
     stage,
@@ -61,6 +62,13 @@ export function architecture(c: Config, stage: number): Config {
   }
   if (stage >= 4) g.shards = [0, 1];
   const user = add("user", 0, 130);
+  if (stage === 0) {
+    const web = add("web", 300, 130),
+      db = add("db", 600, 130);
+    link([user], [web]);
+    link([web], [db]);
+    return configure(c, g);
+  }
   if (stage >= 3) {
     const cdn = add("cdn", 260, -340),
       store = add("store", 520, -340);
@@ -121,9 +129,11 @@ export function architecture(c: Config, stage: number): Config {
     }
   }
   for (const route of routers) link([route], [...databases, ...replicas]);
-  if (stage === 5)
+  if (stage === 5) {
+    g.operations = { folded: true };
     g.decorations = ["메시지 큐", "로그", "메트릭", "자동화"].map(
       (name, i) => ({ id: "dec-" + i, name, x: 570 + i * 290, y: 1300 }),
     );
+  }
   return configure(c, g);
 }

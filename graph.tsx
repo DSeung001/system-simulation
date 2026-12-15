@@ -55,6 +55,7 @@ import {
   valid,
   toggleGroup,
   toggleCenter,
+  toggleOperations,
   renameGroup,
   remove,
   type Diagram,
@@ -80,6 +81,7 @@ type BoxNode = Node<{
     count: number;
     db: boolean;
     center?: boolean;
+    unit?: string;
     rename?: (name: string) => void;
     collapse: () => void;
   };
@@ -296,7 +298,10 @@ function Cluster({ data }: { data: BoxNode["data"] }) {
       <div className="cluster-head">
         <Layers size={16} />
         <EditableName name={f.name} save={f.rename} />
-        <span>{f.count}대</span>
+        <span>
+          {f.count}
+          {f.unit ?? "대"}
+        </span>
         <button
           type="button"
           className="nodrag"
@@ -524,15 +529,26 @@ export function Graph({
         root.position = { x: root.position.x - x, y: root.position.y - y };
       }
     }
-    const decorations: BoxNode[] = (g.decorations ?? []).map((d) => ({
-      id: d.id,
+    const blocks = g.decorations ?? [];
+    const operationsFolded = !!g.operations?.folded;
+    const toggleOps = () => edit(toggleOperations(g), true);
+    const decorations: BoxNode[] = (
+      operationsFolded ? blocks.slice(0, 1) : blocks
+    ).map((d) => ({
+      id: operationsFolded ? "operations" : d.id,
       type: "box",
+      ariaLabel: operationsFolded ? "운영 펼치기" : d.name,
       position: vertical
         ? { x: d.y * 1.18, y: d.x * 0.71 }
         : { x: d.x, y: d.y },
       data: {
         k: "mq",
-        decoration: d.name,
+        decoration: operationsFolded ? "운영" : d.name,
+        detail: operationsFolded
+          ? blocks.map((b) => b.name).join(" · ")
+          : undefined,
+        expand: operationsFolded ? toggleOps : undefined,
+        group: operationsFolded ? "운영" : undefined,
         load: 0,
         suffix: "",
         users: "",
@@ -540,14 +556,53 @@ export function Graph({
         vertical,
         active: false,
         ops: "",
-        deleteNode: () =>
-          edit({
-            ...g,
-            decorations: g.decorations?.filter((v) => v.id !== d.id),
-          }),
+        deleteNode: operationsFolded
+          ? undefined
+          : () =>
+              edit({ ...g, decorations: blocks.filter((v) => v.id !== d.id) }),
       },
     }));
-    return [...centerFrames, ...frames, ...children, ...decorations];
+    const operationFrames: BoxNode[] = [];
+    if (!operationsFolded && decorations.length) {
+      const x = Math.min(...decorations.map((n) => n.position.x)) - 20;
+      const y = Math.min(...decorations.map((n) => n.position.y)) - 54;
+      const width =
+        Math.max(...decorations.map((n) => n.position.x + 158)) - x + 20;
+      const height =
+        Math.max(...decorations.map((n) => n.position.y + 112)) - y + 20;
+      operationFrames.push({
+        id: "operations",
+        type: "cluster",
+        ariaLabel: "운영",
+        position: { x, y },
+        style: { width, height },
+        dragHandle: ".cluster-head",
+        selectable: false,
+        connectable: false,
+        data: {
+          ...decorations[0].data,
+          frame: {
+            name: "운영",
+            count: decorations.length,
+            unit: "개",
+            db: false,
+            center: true,
+            collapse: toggleOps,
+          },
+        },
+      });
+      for (const d of decorations) {
+        d.parentId = "operations";
+        d.position = { x: d.position.x - x, y: d.position.y - y };
+      }
+    }
+    return [
+      ...centerFrames,
+      ...frames,
+      ...operationFrames,
+      ...children,
+      ...decorations,
+    ];
   }
   const [nodes, setNodes, onNodesChange] = useNodesState(renderNodes());
   useEffect(() => {
@@ -693,6 +748,10 @@ export function Graph({
             return;
           select("");
           if (node.type === "cluster") return;
+          if (node.id === "operations") {
+            edit(toggleOperations(g), true);
+            return;
+          }
           if (grouped(node.id)) {
             unfold(node.id);
             return;
@@ -715,7 +774,9 @@ export function Graph({
             {
               ...g,
               decorations: g.decorations?.map((d) =>
-                d.id === node.id ? { ...d, x: d.x + dx, y: d.y + dy } : d,
+                d.id === node.id || node.id === "operations"
+                  ? { ...d, x: d.x + dx, y: d.y + dy }
+                  : d,
               ),
               items: g.items.map((i) =>
                 (ids ? ids.includes(i.id) : representative(i.id) === node.id)

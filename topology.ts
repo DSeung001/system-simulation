@@ -16,6 +16,7 @@ export type Diagram = {
   shards?: number[];
   centers?: Center[];
   decorations?: Decoration[];
+  operations?: { folded: boolean };
   routes?: Link[];
   groups?: Bundle[];
   items: Item[];
@@ -107,7 +108,7 @@ export function validateDiagram(g: Diagram) {
   }
   if (
     g.stage !== undefined &&
-    (!Number.isInteger(g.stage) || g.stage < 1 || g.stage > 5)
+    (!Number.isInteger(g.stage) || g.stage < 0 || g.stage > 5)
   )
     throw Error();
   if (
@@ -152,6 +153,11 @@ export function validateDiagram(g: Diagram) {
     )
       throw Error();
   }
+  if (
+    g.operations !== undefined &&
+    (!g.operations || typeof g.operations.folded !== "boolean")
+  )
+    throw Error();
   if (g.decorations !== undefined) {
     if (!Array.isArray(g.decorations) || g.decorations.length > 32)
       throw Error();
@@ -526,4 +532,8 @@ export function toggleCenter(g: Diagram, id: string): Diagram {
       c.id === id ? { ...c, folded: !c.folded } : c,
     ),
   };
+}
+
+export function toggleOperations(g: Diagram): Diagram {
+  return { ...g, operations: { folded: !(g.operations?.folded ?? false) } };
 }
