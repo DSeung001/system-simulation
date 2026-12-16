@@ -10,6 +10,7 @@ export const stages = [
   "운영 블록",
 ];
 export const descriptions: Record<string, string> = {
+  geodns: "사용자 지역에 맞는 데이터센터 주소를 반환합니다.",
   cdn: "가까운 엣지에서 정적 파일을 제공합니다.",
   lb: "요청을 여러 서버로 분산합니다.",
   web: "웹 요청과 정적 파일을 처리합니다.",
@@ -61,20 +62,29 @@ export function architecture(c: Config, stage: number): Config {
     g.groups!.push({ name, ids: items.map((v) => v.id), folded: false });
   }
   if (stage >= 4) g.shards = [0, 1];
-  const user = add("user", 0, 130);
+  const column = 230;
+  const row = 165;
+  const centerGap = 465;
+  const user = add(
+    "user",
+    stage >= 4 ? -column : 0,
+    stage >= 4 ? (centerGap + row) / 2 : row / 2,
+  );
   if (stage === 0) {
-    const web = add("web", 300, 130),
-      db = add("db", 600, 130);
+    const web = add("web", column, user.y),
+      db = add("db", column * 2, user.y);
     link([user], [web]);
     link([web], [db]);
     return configure(c, g);
   }
   if (stage >= 3) {
-    const cdn = add("cdn", 260, -340),
-      store = add("store", 520, -340);
+    const cdn = add("cdn", column, -245),
+      store = add("store", column * 2, -245);
     link([user], [cdn]);
     link([cdn], [store]);
   }
+  const ingress = stage >= 4 ? add("geodns", 0, user.y) : user;
+  if (ingress !== user) link([user], [ingress]);
   const databases: Item[] = [],
     replicas: Item[] = [],
     routers: Item[] = [];
@@ -86,53 +96,60 @@ export function architecture(c: Config, stage: number): Config {
         name: dc ? "해외 데이터센터" : "국내 데이터센터",
         folded: false,
       });
-    const y = dc * 780;
-    const lb = add("lb", 300, y + 100, center);
-    const web = [add("web", 570, y, center), add("web", 570, y + 190, center)];
-    const app = [add("app", 860, y, center), add("app", 860, y + 190, center)];
+    const y = dc * centerGap;
+    const lb = add("lb", column, y + row / 2, center);
+    const web = [0, row].map((dy) => add("web", column * 2, y + dy, center));
+    const app = [0, row].map((dy) => add("app", column * 3, y + dy, center));
     const db = add(
       "db",
-      stage >= 4 ? 1740 : 1450,
-      y + 190,
+      column * (stage >= 4 ? 6 : stage >= 3 ? 5 : 4),
+      y + (center || stage < 2 ? row / 2 : row),
       center,
       center ? dc : undefined,
     );
     databases.push(db);
-    link([user], [lb]);
+    link([ingress], [lb]);
     link([lb], web);
     link(web, app);
-    bundle("웹 서버 클러스터" + (center ? " " + (dc + 1) : ""), web);
-    bundle("앱 서버 클러스터" + (center ? " " + (dc + 1) : ""), app);
-    const rep =
+    bundle("웹 서버군", web);
+    bundle("앱 서버군", app);
+    const copies =
       stage >= 2
-        ? add("rep", db.x, y - 10, center, center ? dc : undefined)
-        : undefined;
-    if (rep) {
-      replicas.push(rep);
-      link([db], [rep]);
-      bundle("DB 클러스터" + (center ? " " + (dc + 1) : ""), [db, rep]);
+        ? [0, center ? row : row * 2].map((dy) =>
+            add("rep", db.x + (center ? column : 0), y + dy, center, db.shard),
+          )
+        : [];
+    if (copies.length) {
+      replicas.push(...copies);
+      link([db], copies);
+      bundle("DB 클러스터" + (center ? " " + (dc + 1) : ""), [db, ...copies]);
     }
     let readers = app;
     if (stage >= 3) {
-      const cache = add("cache", 1150, y - 30, center);
+      const cache = add("cache", column * 4, y, center);
       link(app, [cache]);
       readers = [cache];
     }
     if (stage >= 4) {
-      const route = add("router", 1450, y + 80, center);
+      const route = add("router", column * 5, y + row / 2, center);
       link([...app, ...readers], [route]);
       routers.push(route);
     } else {
       link(app, [db]);
       if (readers !== app) link(readers, [db]);
-      if (rep) link(readers, [rep]);
+      link(readers, copies);
     }
   }
   for (const route of routers) link([route], [...databases, ...replicas]);
   if (stage === 5) {
     g.operations = { folded: true };
     g.decorations = ["메시지 큐", "로그", "메트릭", "자동화"].map(
-      (name, i) => ({ id: "dec-" + i, name, x: 570 + i * 290, y: 1300 }),
+      (name, i) => ({
+        id: "dec-" + i,
+        name,
+        x: column * (i + 2),
+        y: centerGap + row + 186,
+      }),
     );
   }
   return configure(c, g);

@@ -23,7 +23,8 @@ export type Diagram = {
   links: Link[];
 };
 const destinations: Record<Kind, Kind[]> = {
-  user: ["cdn", "lb", "web", "app", "store"],
+  user: ["cdn", "geodns", "lb", "web", "app", "store"],
+  geodns: ["lb"],
   cdn: ["lb", "web", "app", "store"],
   lb: ["web", "app"],
   web: ["app", "cache", "db", "nosql", "mq", "rep", "store", "router"],
@@ -244,7 +245,11 @@ export function diagram(c: Config): Diagram {
   const root = add("user", []);
   const cdn = add("cdn", root, -135);
   const front = n.cdn && !n.store ? [...root, ...cdn] : root;
-  const lb = add("lb", front);
+  const dns = add("geodns", root);
+  const lb = add(
+    "lb",
+    dns.length ? [...dns, ...front.filter((v) => v.kind !== "user")] : front,
+  );
   if (n.store) {
     const before = x;
     add("store", n.cdn ? cdn : root, -(n.web + 1) * 85);

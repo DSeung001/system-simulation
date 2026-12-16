@@ -87,8 +87,16 @@ type Field = keyof typeof settings;
 function validate(v: Config) {
   v = {
     ...v,
-    nodes: { ...v.nodes, router: v.nodes.router ?? initial.nodes.router },
-    slots: { ...v.slots, router: v.slots.router ?? initial.slots.router },
+    nodes: {
+      ...v.nodes,
+      router: v.nodes.router ?? initial.nodes.router,
+      geodns: v.nodes.geodns ?? initial.nodes.geodns,
+    },
+    slots: {
+      ...v.slots,
+      router: v.slots.router ?? initial.slots.router,
+      geodns: v.slots.geodns ?? initial.slots.geodns,
+    },
   };
   for (const k of Object.keys(settings) as Field[]) {
     const [, min, max] = settings[k];
@@ -388,7 +396,13 @@ function App() {
           <button
             key={i}
             className={c[id] === i ? "chosen" : ""}
-            onClick={() => patch({ [id]: i })}
+            onClick={() =>
+              patch(
+                id === "region" && i === 1 && c.remote === 0
+                  ? { region: i, remote: 50 }
+                  : { [id]: i },
+              )
+            }
           >
             {v}
           </button>
@@ -597,7 +611,12 @@ function App() {
                     if (!e.target.value) return;
                     save(state);
                     pick("");
-                    set(architecture(c, Number(e.target.value)));
+                    const stage = Number(e.target.value);
+                    const config =
+                      stage >= 4 && !g.centers?.length && c.remote === 0
+                        ? { ...c, remote: 50 }
+                        : c;
+                    set(architecture(config, stage));
                   }}
                 >
                   <option value="">

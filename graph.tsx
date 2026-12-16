@@ -31,6 +31,7 @@ import {
 import { names, type Config, type Result, type Key } from "./model.ts";
 export const icons: Record<string, typeof Users> = {
   user: Users,
+  geodns: Globe,
   web: Server,
   db: Database,
   cdn: Globe,
@@ -734,7 +735,11 @@ export function Graph({
     <div className={from ? "sandbox connecting" : "sandbox"} ref={ref}>
       <ReactFlow
         key={
-          size + nodes.map((n) => n.id + n.data.k + (n.data.group || "")).join()
+          size +
+          ":" +
+          g.stage +
+          ":" +
+          nodes.map((n) => n.id + n.data.k + (n.data.group || "")).join()
         }
         nodes={nodes}
         edges={edges}

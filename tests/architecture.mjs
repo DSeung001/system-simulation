@@ -33,7 +33,7 @@ test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다"
     assert.equal(simulate(c).missing, 0);
     assert.deepEqual(simulate(c), simulate(JSON.parse(JSON.stringify(c))));
     assert.equal(c.nodes.web, stage >= 4 ? 4 : stage === 0 ? 1 : 2);
-    assert.equal(c.nodes.rep, stage >= 4 ? 2 : stage >= 2 ? 1 : 0);
+    assert.equal(c.nodes.rep, stage >= 4 ? 4 : stage >= 2 ? 2 : 0);
   }
 });
 
@@ -59,20 +59,36 @@ test("지역 진입과 샤드 소유권, 읽기·쓰기·복제 분리", () => {
   const reads = simulate({ ...c, read: 100 }),
     writes = simulate({ ...c, read: 0 });
   for (const db of c.graph.items.filter((v) => v.kind === "db")) {
-    const rep = c.graph.items.find(
+    const replicas = c.graph.items.filter(
       (v) => v.kind === "rep" && v.shard === db.shard,
     );
+    assert.equal(replicas.length, 2);
     assert.ok(writes.operations[db.id].write > 0);
-    assert.equal(
-      writes.operations[rep.id].copy,
-      writes.operations[db.id].write,
-    );
-    assert.equal(writes.operations[rep.id].write, 0);
-    assert.equal(reads.operations[rep.id].read, writes.operations[db.id].write);
+    let totalReads = 0;
+    for (const rep of replicas) {
+      assert.equal(
+        writes.operations[rep.id].copy,
+        writes.operations[db.id].write,
+      );
+      assert.equal(writes.operations[rep.id].write, 0);
+      assert.ok(reads.operations[rep.id].read > 0);
+      totalReads += reads.operations[rep.id].read;
+    }
+    assert.ok(Math.abs(totalReads - writes.operations[db.id].write) < 1e-6);
   }
   const lbs = c.graph.items.filter((v) => v.kind === "lb");
   assert.ok(reads.instances[lbs[0].id].calls > 0);
   assert.equal(reads.instances[lbs[1].id], undefined);
+  const dns = c.graph.items.find((v) => v.kind === "geodns");
+  const mixed = simulate({ ...c, remote: 50, read: 100 });
+  assert.equal(mixed.missing, 0);
+  const [domesticFlow, overseasFlow] = lbs.map(
+    (lb) => mixed.flows[dns.id + "-" + lb.id],
+  );
+  assert.ok(domesticFlow > 0 && overseasFlow > 0);
+  assert.ok(
+    Math.abs(domesticFlow / (domesticFlow + overseasFlow) - 0.5) < 0.03,
+  );
   const foreign = simulate({ ...c, remote: 100, read: 100 });
   assert.ok(foreign.instances[lbs[1].id].calls > 0);
   assert.equal(foreign.instances[lbs[0].id], undefined);
@@ -87,9 +103,12 @@ test("지역 진입과 샤드 소유권, 읽기·쓰기·복제 분리", () => {
 
 test("부 DB 삭제·복제 연결 해제 시 같은 샤드 주 DB로 조회하고 경로 누락은 실패한다", () => {
   const c = architecture({ ...base, static: 0, read: 100 }, 4);
-  const rep = c.graph.items.find((v) => v.kind === "rep" && v.shard === 0);
+  const replicas = c.graph.items.filter(
+    (v) => v.kind === "rep" && v.shard === 0,
+  );
+  const replicaIds = replicas.map((v) => v.id);
   const db = c.graph.items.find((v) => v.kind === "db" && v.shard === 0);
-  const removed = remove(c.graph, rep.id);
+  const removed = replicaIds.reduce((graph, id) => remove(graph, id), c.graph);
   validateDiagram(removed);
   const r = simulate(configure(c, removed));
   assert.equal(r.missing, 0);
@@ -97,14 +116,14 @@ test("부 DB 삭제·복제 연결 해제 시 같은 샤드 주 DB로 조회하�
   const detached = {
     ...c.graph,
     links: c.graph.links.filter(
-      (l) => !(l.source === db.id && l.target === rep.id),
+      (l) => !(l.source === db.id && replicaIds.includes(l.target)),
     ),
   };
   assert.ok(simulate(configure(c, detached)).operations[db.id].read > 0);
   const broken = {
     ...c.graph,
     links: c.graph.links.filter(
-      (l) => ![db.id, rep.id].includes(l.target) || l.source === db.id,
+      (l) => ![db.id, ...replicaIds].includes(l.target) || l.source === db.id,
     ),
   };
   assert.ok(simulate(configure(c, broken)).missing > 0);

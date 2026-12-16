@@ -21,6 +21,7 @@ export const times = [
 ];
 export const names: Record<string, string> = {
   user: "사용자",
+  geodns: "GeoDNS",
   router: "샤드 라우터",
   cdn: "CDN",
   lb: "로드 밸런서",
@@ -55,6 +56,7 @@ export const initial = {
   base: 20,
   lat: [...times],
   nodes: {
+    geodns: 0,
     cdn: 0,
     lb: 1,
     web: 2,
@@ -69,6 +71,7 @@ export const initial = {
     router: 0,
   },
   slots: {
+    geodns: 128,
     cdn: 128,
     lb: 32,
     web: 8,
@@ -244,10 +247,21 @@ export function simulate(c: Config, limit = 15000) {
       const storage: Kind[] =
         paths.nosql && i % 2 === 0 ? ["nosql", "db"] : ["db", "nosql"];
       const priorities: Kind[] = asset
-        ? ["cdn", "store", "lb", "web", "app"]
+        ? ["cdn", "store", "geodns", "lb", "web", "app"]
         : read
-          ? ["lb", "web", "app", "cache", "router", "rep", ...storage, "cdn"]
+          ? [
+              "geodns",
+              "lb",
+              "web",
+              "app",
+              "cache",
+              "router",
+              "rep",
+              ...storage,
+              "cdn",
+            ]
           : [
+              "geodns",
               "lb",
               "web",
               "app",
@@ -334,6 +348,9 @@ export function simulate(c: Config, limit = 15000) {
             tr.kind = "CDN 적중";
             tr.steps[0].ms = c.base + transfer;
           }
+          break;
+        case "geodns":
+          add(0, "사용자 지역의 데이터센터 주소 반환");
           break;
         case "router":
           add(
