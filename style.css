@@ -916,6 +916,12 @@ summary {
 .canvas .react-flow__node-box {
   z-index: 2 !important;
 }
+.canvas .react-flow__connection-path {
+  stroke: var(--blue);
+  stroke-width: 2.5px;
+  vector-effect: non-scaling-stroke;
+}
+
 .canvas .react-flow__edge-text {
   cursor: pointer;
 }
