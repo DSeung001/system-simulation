@@ -10,6 +10,8 @@ export const stages = [
   "운영 블록",
 ];
 const stageUsers = [1_000, 5_000, 10_000, 25_000, 50_000, 100_000];
+const stageSixSlots = { cache: 16, db: 64, rep: 80 };
+const sizedServices = ["cache", "db", "rep"] as const;
 
 export const descriptions: Record<string, string> = {
   geodns: "사용자 지역에 맞는 데이터센터 주소를 반환합니다.",
@@ -30,8 +32,18 @@ export function architecture(c: Config, stage: number): Config {
   if (!Number.isInteger(stage) || stage < 0 || stage > 5)
     throw Error("잘못된 단계");
   const usersCustomized = c.usersCustomized ?? c.users !== initial.users;
+  const slots = { ...c.slots };
+  for (const service of sizedServices) {
+    const previousDefault =
+      c.graph?.stage === 5 ? stageSixSlots[service] : initial.slots[service];
+    if (slots[service] === previousDefault) {
+      slots[service] =
+        stage === 5 ? stageSixSlots[service] : initial.slots[service];
+    }
+  }
   c = {
     ...c,
+    slots,
     usersCustomized,
     users: usersCustomized ? c.users : stageUsers[stage],
   };

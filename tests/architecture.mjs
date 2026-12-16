@@ -27,9 +27,13 @@ test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다"
     validateDiagram(c.graph);
     assert.equal(c.graph.stage, stage);
     for (const key of Object.keys(base).filter(
-      (k) => !["nodes", "graph"].includes(k),
+      (k) => !["nodes", "graph", "slots"].includes(k),
     ))
       assert.deepEqual(c[key], base[key]);
+    assert.deepEqual(
+      c.slots,
+      stage === 5 ? { ...base.slots, cache: 16, db: 64, rep: 80 } : base.slots,
+    );
     assert.equal(simulate(c).missing, 0);
     assert.deepEqual(simulate(c), simulate(JSON.parse(JSON.stringify(c))));
     assert.equal(c.nodes.web, stage >= 4 ? 4 : stage === 0 ? 1 : 2);
@@ -60,11 +64,18 @@ test("단계별 사용자 기본값과 직접 지정한 사용자 수를 구분�
   assert.equal(architecture({ ...initial, users: 4200 }, 4).users, 4200);
 });
 
-test("6단계의 앱 서버는 기본 사용자 10만 명에서 부하 80% 미만이다", () => {
+test("6단계에서 사용자 10만 명을 앱, Redis, DB가 부하 80% 미만으로 처리한다", () => {
   const c = architecture({ ...initial, remote: 50 }, 5);
   assert.equal(c.users, 100_000);
   const result = simulate(c);
   assert.equal(result.missing, 0);
+  assert.equal(result.error, 0);
+  for (const item of c.graph.items.filter((v) =>
+    ["cache", "db", "rep"].includes(v.kind),
+  )) {
+    assert.ok(result.instances[item.id].calls > 0);
+    assert.ok(result.instances[item.id].load < 0.8);
+  }
   for (const center of c.graph.centers) {
     const apps = c.graph.items.filter(
       (item) => item.kind === "app" && item.center === center.id,
@@ -75,6 +86,16 @@ test("6단계의 앱 서버는 기본 사용자 10만 명에서 부하 80% 미�
       assert.ok(result.instances[app.id].load < 0.8);
     }
   }
+});
+
+test("6단계 슬롯 기본값은 5단계로 돌아갈 때 복원되고 별도 설정은 유지된다", () => {
+  const six = architecture(initial, 5);
+  const adjusted = { ...six, slots: { ...six.slots, cache: 24 } };
+  assert.deepEqual(architecture(adjusted, 4).slots, {
+    ...initial.slots,
+    cache: 24,
+  });
+  assert.equal(architecture(adjusted, 5).slots.cache, 24);
 });
 
 test("센터·클러스터 접기와 이름 변경, 표시 전용 블록은 계산을 바꾸지 않는다", () => {
