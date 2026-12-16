@@ -33,6 +33,7 @@ test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다"
     assert.equal(simulate(c).missing, 0);
     assert.deepEqual(simulate(c), simulate(JSON.parse(JSON.stringify(c))));
     assert.equal(c.nodes.web, stage >= 4 ? 4 : stage === 0 ? 1 : 2);
+    assert.equal(c.nodes.app, stage >= 4 ? 6 : stage === 0 ? 0 : 3);
     assert.equal(c.nodes.rep, stage >= 4 ? 4 : stage >= 2 ? 2 : 0);
   }
 });

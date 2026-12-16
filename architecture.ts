@@ -72,7 +72,8 @@ export function architecture(c: Config, stage: number): Config {
   if (stage >= 4) g.shards = [0, 1];
   const column = 230;
   const row = 165;
-  const centerGap = 465;
+  const appRow = 145;
+  const centerGap = 595;
   const user = add(
     "user",
     stage >= 4 ? -column : 0,
@@ -107,7 +108,9 @@ export function architecture(c: Config, stage: number): Config {
     const y = dc * centerGap;
     const lb = add("lb", column, y + row / 2, center);
     const web = [0, row].map((dy) => add("web", column * 2, y + dy, center));
-    const app = [0, row].map((dy) => add("app", column * 3, y + dy, center));
+    const app = [0, appRow, appRow * 2].map((dy) =>
+      add("app", column * 3, y + dy, center),
+    );
     const db = add(
       "db",
       column * (stage >= 4 ? 6 : stage >= 3 ? 5 : 4),
@@ -156,7 +159,7 @@ export function architecture(c: Config, stage: number): Config {
         id: "dec-" + i,
         name,
         x: column * (i + 2),
-        y: centerGap + row + 186,
+        y: centerGap + appRow * 2 + 174,
       }),
     );
   }
