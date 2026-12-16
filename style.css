@@ -1030,6 +1030,15 @@ summary {
   gap: 4px;
   max-width: 100%;
 }
+.box .bundle-count {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: #234b9b;
+  background: #e9effc;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .box .rename-button {
   padding: 2px;
   min-height: 20px;

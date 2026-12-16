@@ -220,8 +220,8 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
           name={d.decoration || d.group || names[d.k]}
           save={d.rename}
         />
+        {d.suffix && <small className="bundle-count">{d.suffix}</small>}
       </div>
-      {d.suffix && <small>{d.suffix}</small>}
       {d.detail && <small>{d.detail}</small>}
       {d.ops && <small className="op">{d.ops}</small>}
 
@@ -385,7 +385,7 @@ export function Graph({
           id,
           type: "box",
           position: vertical ? { x: y * 1.18, y: x * 0.71 } : { x, y },
-          ariaLabel: b ? b.name + " 펼치기" : names[k],
+          ariaLabel: b ? `${b.name} ${members.length}대 펼치기` : names[k],
           data: {
             k,
             group: b?.name,

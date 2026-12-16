@@ -76,13 +76,14 @@ export function architecture(c: Config, stage: number): Config {
   if (stage >= 4) g.shards = [0, 1];
   const column = 230;
   const row = 165;
-  const appRow = 145;
-  const centerGap = 595;
+  const appRow = 130;
+  const centerGap = 540;
+  const entryRow = stage === 5 ? appRow : row / 2;
   const appColumns = stage === 5 ? 2 : 1;
   const user = add(
     "user",
     stage >= 4 ? -column : 0,
-    stage >= 4 ? (centerGap + row) / 2 : row / 2,
+    stage >= 4 ? centerGap / 2 + entryRow : row / 2,
   );
   if (stage === 0) {
     const web = add("web", column, user.y),
@@ -111,21 +112,21 @@ export function architecture(c: Config, stage: number): Config {
         folded: false,
       });
     const y = dc * centerGap;
-    const lb = add("lb", column, y + row / 2, center);
+    const lb = add("lb", column, y + entryRow, center);
     const web = [0, row].map((dy) => add("web", column * 2, y + dy, center));
     const appPositions = [
       [0, appRow],
       [0, 0],
       [0, appRow * 2],
     ];
-    if (appColumns === 2) appPositions.push([1, 0], [1, appRow]);
+    if (appColumns === 2) appPositions.push([0.85, 0], [0.85, appRow]);
     const app = appPositions.map(([dx, dy]) =>
       add("app", column * (3 + dx), y + dy, center),
     );
     const db = add(
       "db",
       column * (stage >= 4 ? 5 + appColumns : stage >= 3 ? 5 : 4),
-      y + (center || stage < 2 ? row / 2 : row),
+      y + (center || stage < 2 ? entryRow : row),
       center,
       center ? dc : undefined,
     );
@@ -148,7 +149,12 @@ export function architecture(c: Config, stage: number): Config {
     }
     let readers = app;
     if (stage >= 3) {
-      const cache = add("cache", column * (3 + appColumns), y, center);
+      const cache = add(
+        "cache",
+        column * (appColumns === 2 ? 4.7 : 4),
+        y + (stage === 5 ? entryRow : 0),
+        center,
+      );
       link(app, [cache]);
       readers = [cache];
     }
@@ -156,7 +162,7 @@ export function architecture(c: Config, stage: number): Config {
       const route = add(
         "router",
         column * (4 + appColumns),
-        y + row / 2,
+        y + entryRow,
         center,
       );
       link([...app, ...readers], [route]);
@@ -175,7 +181,7 @@ export function architecture(c: Config, stage: number): Config {
         id: "dec-" + i,
         name,
         x: column * (i + 2),
-        y: centerGap + appRow * 2 + 174,
+        y: centerGap + appRow * 2 + 158,
       }),
     );
   }
