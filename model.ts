@@ -86,7 +86,10 @@ export const initial = {
     router: 32,
   },
 };
-export type Config = typeof initial & { graph?: Diagram };
+export type Config = typeof initial & {
+  graph?: Diagram;
+  usersCustomized?: boolean;
+};
 export type Key = keyof Config["nodes"];
 export const presets = [
   ["게시판", {}],
@@ -104,6 +107,7 @@ export function preset(i: number): Config {
   const config: Config = {
     ...initial,
     ...p,
+    usersCustomized: false,
     nodes: { ...initial.nodes, ...("nodes" in p ? p.nodes : {}) },
   };
   return config;

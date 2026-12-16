@@ -37,6 +37,22 @@ test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다"
   }
 });
 
+test("단계별 사용자 기본값과 직접 지정한 사용자 수를 구분한다", () => {
+  let automatic = initial;
+  for (const [stage, users] of [
+    1000, 5000, 10000, 25000, 50000, 100000,
+  ].entries()) {
+    automatic = architecture(automatic, stage);
+    assert.equal(automatic.users, users);
+    assert.equal(automatic.usersCustomized, false);
+  }
+  const saved = JSON.parse(
+    JSON.stringify({ ...automatic, users: 10000, usersCustomized: true }),
+  );
+  assert.equal(architecture(saved, 5).users, 10000);
+  assert.equal(architecture({ ...initial, users: 4200 }, 4).users, 4200);
+});
+
 test("센터·클러스터 접기와 이름 변경, 표시 전용 블록은 계산을 바꾸지 않는다", () => {
   const c = architecture(base, 5),
     g = c.graph;

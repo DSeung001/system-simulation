@@ -1,4 +1,4 @@
-import { type Config } from "./model.ts";
+import { initial, type Config } from "./model.ts";
 import { configure, type Diagram, type Item, type Kind } from "./topology.ts";
 
 export const stages = [
@@ -9,6 +9,8 @@ export const stages = [
   "다중 데이터센터·샤딩",
   "운영 블록",
 ];
+const stageUsers = [1_000, 5_000, 10_000, 25_000, 50_000, 100_000];
+
 export const descriptions: Record<string, string> = {
   geodns: "사용자 지역에 맞는 데이터센터 주소를 반환합니다.",
   cdn: "가까운 엣지에서 정적 파일을 제공합니다.",
@@ -27,6 +29,12 @@ export const descriptions: Record<string, string> = {
 export function architecture(c: Config, stage: number): Config {
   if (!Number.isInteger(stage) || stage < 0 || stage > 5)
     throw Error("잘못된 단계");
+  const usersCustomized = c.usersCustomized ?? c.users !== initial.users;
+  c = {
+    ...c,
+    usersCustomized,
+    users: usersCustomized ? c.users : stageUsers[stage],
+  };
   const g: Diagram = {
     stage,
     items: [],

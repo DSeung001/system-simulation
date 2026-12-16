@@ -32,6 +32,7 @@ import {
   ArrowRight,
   Settings2,
   Download,
+  Camera,
   Upload,
   Undo2,
   Redo2,
@@ -54,6 +55,7 @@ import {
   type Key,
 } from "./model.ts";
 import { Graph, icons, operationText } from "./graph.tsx";
+import { downloadArchitecture } from "./capture.ts";
 import { Chart } from "./chart.tsx";
 import "@fontsource-variable/noto-sans-kr";
 import "./style.css";
@@ -207,7 +209,10 @@ function App() {
     [selected, pick] = useState(""),
     [page, show] = useState(""),
     [run, play] = useState(true),
-    [large, expand] = useState(false);
+    [large, expand] = useState(false),
+    [capturing, setCapturing] = useState(false),
+    [captureError, setCaptureError] = useState("");
+  const canvas = useRef<HTMLDivElement>(null);
   const [history, dispatch] = useReducer(
     historyReducer<{ config: Config; scenario: number }>,
     undefined,
@@ -298,7 +303,34 @@ function App() {
     rec = suggest(c, r),
     node = page as Key;
   function patch(p: Partial<Config>, group?: string) {
-    set({ ...c, ...p }, group);
+    set(
+      {
+        ...c,
+        ...p,
+        usersCustomized:
+          p.users !== undefined && p.users !== c.users
+            ? true
+            : c.usersCustomized,
+      },
+      group,
+    );
+  }
+  async function capture() {
+    if (!canvas.current || capturing) return;
+    setCapturing(true);
+    setCaptureError("");
+    try {
+      await downloadArchitecture(
+        canvas.current,
+        g.stage === undefined
+          ? "scalelab-architecture.png"
+          : `scalelab-stage-${g.stage + 1}.png`,
+      );
+    } catch {
+      setCaptureError("구성도 캡처에 실패했습니다. 다시 시도해 주세요.");
+    } finally {
+      setCapturing(false);
+    }
   }
   useEffect(() => {
     const hide = () => tooltip(null);
@@ -635,6 +667,14 @@ function App() {
                   </button>
                 )}
                 <button
+                  title="구성도 PNG 다운로드"
+                  onClick={() => void capture()}
+                  disabled={capturing || busy}
+                >
+                  <Camera />
+                  {capturing ? "캡처 중" : "캡처"}
+                </button>
+                <button
                   className="icon"
                   title="화면 크기 전환"
                   onClick={() => expand(!large)}
@@ -642,7 +682,8 @@ function App() {
                   {large ? <Minimize2 /> : <Maximize2 />}
                 </button>
               </div>
-              <div className="canvas">
+              {captureError && <small role="alert">{captureError}</small>}
+              <div className="canvas" ref={canvas}>
                 <aside className="component-tools" aria-label="요소 추가">
                   {keys.map((id) => {
                     const Icon = icons[id];
