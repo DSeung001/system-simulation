@@ -67,13 +67,18 @@ export function architecture(c: Config, stage: number): Config {
         g.links.push({ source: source.id, target: target.id });
   }
   function bundle(name: string, items: Item[]) {
-    g.groups!.push({ name, ids: items.map((v) => v.id), folded: false });
+    g.groups!.push({
+      name,
+      ids: items.map((v) => v.id),
+      folded: items.length >= 3,
+    });
   }
   if (stage >= 4) g.shards = [0, 1];
   const column = 230;
   const row = 165;
   const appRow = 145;
   const centerGap = 595;
+  const appColumns = stage === 5 ? 2 : 1;
   const user = add(
     "user",
     stage >= 4 ? -column : 0,
@@ -108,12 +113,18 @@ export function architecture(c: Config, stage: number): Config {
     const y = dc * centerGap;
     const lb = add("lb", column, y + row / 2, center);
     const web = [0, row].map((dy) => add("web", column * 2, y + dy, center));
-    const app = [0, appRow, appRow * 2].map((dy) =>
-      add("app", column * 3, y + dy, center),
+    const appPositions = [
+      [0, appRow],
+      [0, 0],
+      [0, appRow * 2],
+    ];
+    if (appColumns === 2) appPositions.push([1, 0], [1, appRow]);
+    const app = appPositions.map(([dx, dy]) =>
+      add("app", column * (3 + dx), y + dy, center),
     );
     const db = add(
       "db",
-      column * (stage >= 4 ? 6 : stage >= 3 ? 5 : 4),
+      column * (stage >= 4 ? 5 + appColumns : stage >= 3 ? 5 : 4),
       y + (center || stage < 2 ? row / 2 : row),
       center,
       center ? dc : undefined,
@@ -137,12 +148,17 @@ export function architecture(c: Config, stage: number): Config {
     }
     let readers = app;
     if (stage >= 3) {
-      const cache = add("cache", column * 4, y, center);
+      const cache = add("cache", column * (3 + appColumns), y, center);
       link(app, [cache]);
       readers = [cache];
     }
     if (stage >= 4) {
-      const route = add("router", column * 5, y + row / 2, center);
+      const route = add(
+        "router",
+        column * (4 + appColumns),
+        y + row / 2,
+        center,
+      );
       link([...app, ...readers], [route]);
       routers.push(route);
     } else {

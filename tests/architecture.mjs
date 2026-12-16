@@ -33,8 +33,14 @@ test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다"
     assert.equal(simulate(c).missing, 0);
     assert.deepEqual(simulate(c), simulate(JSON.parse(JSON.stringify(c))));
     assert.equal(c.nodes.web, stage >= 4 ? 4 : stage === 0 ? 1 : 2);
-    assert.equal(c.nodes.app, stage >= 4 ? 6 : stage === 0 ? 0 : 3);
+    assert.equal(
+      c.nodes.app,
+      stage === 5 ? 10 : stage === 4 ? 6 : stage === 0 ? 0 : 3,
+    );
     assert.equal(c.nodes.rep, stage >= 4 ? 4 : stage >= 2 ? 2 : 0);
+    assert.ok(
+      c.graph.groups.every((group) => group.folded === group.ids.length >= 3),
+    );
   }
 });
 
@@ -54,6 +60,23 @@ test("단계별 사용자 기본값과 직접 지정한 사용자 수를 구분�
   assert.equal(architecture({ ...initial, users: 4200 }, 4).users, 4200);
 });
 
+test("6단계의 앱 서버는 기본 사용자 10만 명에서 부하 80% 미만이다", () => {
+  const c = architecture({ ...initial, remote: 50 }, 5);
+  assert.equal(c.users, 100_000);
+  const result = simulate(c);
+  assert.equal(result.missing, 0);
+  for (const center of c.graph.centers) {
+    const apps = c.graph.items.filter(
+      (item) => item.kind === "app" && item.center === center.id,
+    );
+    assert.equal(apps.length, 5);
+    for (const app of apps) {
+      assert.ok(result.instances[app.id].calls > 0);
+      assert.ok(result.instances[app.id].load < 0.8);
+    }
+  }
+});
+
 test("센터·클러스터 접기와 이름 변경, 표시 전용 블록은 계산을 바꾸지 않는다", () => {
   const c = architecture(base, 5),
     g = c.graph;
@@ -65,7 +88,10 @@ test("센터·클러스터 접기와 이름 변경, 표시 전용 블록은 계�
   assert.equal(edited.groups[0].name, "주문 웹");
   assert.deepEqual(resolved(edited), resolved(g));
   assert.deepEqual(simulate(configure(c, edited)), simulate(c));
-  assert.deepEqual(simulate(architecture(base, 4)), simulate(c));
+  assert.deepEqual(
+    simulate(configure(c, { ...g, decorations: [], operations: undefined })),
+    simulate(c),
+  );
   assert.equal(renameGroup(g, g.groups[0].ids[0], " "), g);
   assert.equal(renameGroup(g, g.groups[0].ids[0], "x".repeat(25)), g);
   validateDiagram(edited);
