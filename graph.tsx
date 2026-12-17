@@ -383,6 +383,11 @@ export function Graph({
       .map(({ id, kind: k, x, y, center, shard }) => {
         const b = grouped(id),
           members = b?.ids ?? [id];
+        if (b) {
+          const placed = g.items.filter((i) => members.includes(i.id));
+          x = Math.min(...placed.map((i) => i.x));
+          y = placed.reduce((v, i) => v + i.y, 0) / placed.length;
+        }
 
         const ops = operationText(r, members);
         return {

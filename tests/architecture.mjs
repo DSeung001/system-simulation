@@ -300,10 +300,11 @@ test("단일 서버는 로드 밸런서 없이 웹 서버와 DB로 시작한다"
 });
 test("운영 묶음의 접힘 상태를 저장하며 계산에는 참여하지 않는다", () => {
   const c = architecture(base, 6);
-  assert.equal(c.graph.operations.folded, true);
+  assert.equal(c.graph.operations.folded, false);
   assert.equal(c.graph.decorations.length, 4);
-  const expanded = toggleOperations(c.graph);
-  validateDiagram(JSON.parse(JSON.stringify(expanded)));
-  assert.equal(expanded.operations.folded, false);
-  assert.deepEqual(simulate(configure(c, expanded)), simulate(c));
+  assert.equal(new Set(c.graph.decorations.map((d) => d.y)).size, 1);
+  const collapsed = toggleOperations(c.graph);
+  validateDiagram(JSON.parse(JSON.stringify(collapsed)));
+  assert.equal(collapsed.operations.folded, true);
+  assert.deepEqual(simulate(configure(c, collapsed)), simulate(c));
 });
