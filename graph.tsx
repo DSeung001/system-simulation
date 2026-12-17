@@ -72,6 +72,7 @@ type BoxNode = Node<{
   vertical: boolean;
   active: boolean;
   group?: string;
+  label?: string;
   rename?: (name: string) => void;
   decoration?: string;
   centerSummary?: boolean;
@@ -217,7 +218,7 @@ function Box({ data: d }: { data: BoxNode["data"] }) {
       </div>
       <div className="node-name">
         <EditableName
-          name={d.decoration || d.group || names[d.k]}
+          name={d.decoration || d.group || d.label || names[d.k]}
           save={d.rename}
         />
         {d.suffix && <small className="bundle-count">{d.suffix}</small>}
@@ -346,7 +347,9 @@ export function Graph({
   const centers = (g.centers ?? [])
     .map((c) => ({
       ...c,
-      ids: g.items.filter((i) => i.center === c.id).map((i) => i.id),
+      ids: g.items
+        .filter((i) => i.center === c.id && i.kind !== "user")
+        .map((i) => i.id),
     }))
     .filter((c) => c.ids.length);
   const foldedCenters = centers.filter((c) => c.folded);
@@ -373,6 +376,7 @@ export function Graph({
     const group = groups.find((b) => clusterId(b) === id);
     return representative(group?.ids[0] ?? id);
   };
+  const splitUsers = g.items.some((i) => i.kind === "user" && i.center);
   function renderNodes(): BoxNode[] {
     const children: BoxNode[] = g.items
       .filter((i) => representative(i.id) === i.id)
@@ -389,6 +393,12 @@ export function Graph({
           data: {
             k,
             group: b?.name,
+            label:
+              k === "user" && splitUsers
+                ? center
+                  ? "해외 사용자"
+                  : "국내 사용자"
+                : undefined,
             expand: b ? () => unfold(id) : undefined,
             centerSummary: foldedCenters.some((c) => c.ids[0] === id),
             rename:
@@ -421,8 +431,11 @@ export function Graph({
             active: members.some((i) => !!r.instances[i]),
             suffix: b ? members.length + "대" : "",
             users:
-              (c.daily ? c.dau : c.users).toLocaleString() +
-              (c.daily ? " DAU" : "명"),
+              Math.round(
+                ((c.daily ? c.dau : c.users) *
+                  (!splitUsers ? 100 : center ? c.remote : 100 - c.remote)) /
+                  100,
+              ).toLocaleString() + (c.daily ? " DAU" : "명"),
             vertical,
             target: !!from && valid(g, { source: from, target: endpoint(id) }),
           },

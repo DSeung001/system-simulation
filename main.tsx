@@ -1,5 +1,11 @@
 import { historyReducer, type History } from "./history.ts";
-import { architecture, stages, descriptions } from "./architecture.ts";
+import {
+  architecture,
+  stages,
+  descriptions,
+  MULTI_CENTER_REMOTE,
+  MULTI_CENTER_STAGE,
+} from "./architecture.ts";
 import { createPortal } from "react-dom";
 import { GroupEditor } from "./groups.tsx";
 import { attachReplica, pairs } from "./topology.ts";
@@ -645,8 +651,10 @@ function App() {
                     pick("");
                     const stage = Number(e.target.value);
                     const config =
-                      stage >= 4 && !g.centers?.length && c.remote === 0
-                        ? { ...c, remote: 50 }
+                      stage === MULTI_CENTER_STAGE &&
+                      !g.centers?.length &&
+                      c.remote === 0
+                        ? { ...c, remote: MULTI_CENTER_REMOTE }
                         : c;
                     set(architecture(config, stage));
                   }}
@@ -984,7 +992,11 @@ function App() {
               {toggle("ssd", "HDD", "SSD")}
               <p>
                 {g.centers?.length
-                  ? "해외 요청 비율로 진입 센터를 선택하고 사용자 키로 소유 샤드에 전달합니다. 센터 간 이동에는 해외 왕복 시간이 추가됩니다."
+                  ? "해외 요청 비율로 진입 센터를 선택합니다." +
+                    (g.items.some((i) => i.shard !== undefined)
+                      ? " 사용자 키로 소유 샤드에 전달합니다."
+                      : " 쓰기는 국내 주 DB로, 조회는 진입 센터의 부 DB로 보냅니다.") +
+                    " 센터 간 이동에는 해외 왕복 시간이 추가됩니다."
                   : "해외 센터는 장거리 왕복을 기본 왕복으로 대체합니다. 샤드 고정 비율을 제외한 요청은 균등 분배됩니다."}
               </p>
             </>
@@ -1082,7 +1094,9 @@ function App() {
                 className="blank"
                 onClick={() => {
                   edit({
-                    items: g.items.filter((i) => i.kind === "user"),
+                    items: g.items.filter(
+                      (i) => i.kind === "user" && !i.center,
+                    ),
                     links: [],
                   });
                   show("");

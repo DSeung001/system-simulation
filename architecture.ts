@@ -6,11 +6,17 @@ export const stages = [
   "수평 확장",
   "주·부 DB",
   "캐시·CDN·스토리지",
-  "다중 데이터센터·샤딩",
+  "샤딩",
+  "다중 데이터센터",
   "운영 블록",
 ];
-const stageUsers = [1_000, 5_000, 10_000, 25_000, 50_000, 100_000];
-const stageSixSlots = { cache: 16, db: 64, rep: 80 };
+export const MULTI_CENTER_STAGE = 5;
+export const MULTI_CENTER_REMOTE = 33;
+const stageUsers = [1_000, 5_000, 10_000, 25_000, 50_000, 75_000, 100_000];
+const stageSlots: Record<number, Partial<Config["slots"]>> = {
+  5: { db: 96, rep: 128 },
+  6: { cache: 16, db: 64, rep: 80 },
+};
 const sizedServices = ["cache", "db", "rep"] as const;
 
 export const descriptions: Record<string, string> = {
@@ -28,19 +34,21 @@ export const descriptions: Record<string, string> = {
   worker: "큐의 작업을 백그라운드에서 처리합니다.",
   router: "사용자 키에 맞는 데이터 샤드로 요청을 보냅니다.",
 };
+const slotDefault = (
+  stage: number | undefined,
+  service: (typeof sizedServices)[number],
+) =>
+  (stage === undefined ? undefined : stageSlots[stage]?.[service]) ??
+  initial.slots[service];
+
 export function architecture(c: Config, stage: number): Config {
-  if (!Number.isInteger(stage) || stage < 0 || stage > 5)
+  if (!Number.isInteger(stage) || stage < 0 || stage >= stages.length)
     throw Error("잘못된 단계");
   const usersCustomized = c.usersCustomized ?? c.users !== initial.users;
   const slots = { ...c.slots };
-  for (const service of sizedServices) {
-    const previousDefault =
-      c.graph?.stage === 5 ? stageSixSlots[service] : initial.slots[service];
-    if (slots[service] === previousDefault) {
-      slots[service] =
-        stage === 5 ? stageSixSlots[service] : initial.slots[service];
-    }
-  }
+  for (const service of sizedServices)
+    if (slots[service] === slotDefault(c.graph?.stage, service))
+      slots[service] = slotDefault(stage, service);
   c = {
     ...c,
     slots,
@@ -55,6 +63,9 @@ export function architecture(c: Config, stage: number): Config {
     centers: [],
     decorations: [],
   };
+  const column = 230;
+  const row = 165;
+  const appRow = 130;
   function add(
     kind: Kind,
     x: number,
@@ -73,30 +84,162 @@ export function architecture(c: Config, stage: number): Config {
     g.items.push(v);
     return v;
   }
+  // Lay out `count` servers in `columns` columns centered on `mid`.
+  function stack(
+    kind: Kind,
+    count: number,
+    x: number,
+    mid: number,
+    gap: number,
+    columns = 1,
+    center?: string,
+  ) {
+    const rows = Math.ceil(count / columns);
+    return Array.from({ length: count }, (_, i) =>
+      add(
+        kind,
+        x + Math.floor(i / rows) * column * 0.85,
+        mid + ((i % rows) - (rows - 1) / 2) * gap,
+        center,
+      ),
+    );
+  }
   function link(a: Item[], b: Item[]) {
     for (const source of a)
       for (const target of b)
         g.links.push({ source: source.id, target: target.id });
   }
   function bundle(name: string, items: Item[]) {
+    if (items.length < 2) return;
     g.groups!.push({
       name,
       ids: items.map((v) => v.id),
       folded: items.length >= 3,
     });
   }
-  if (stage >= 4) g.shards = [0, 1];
-  const column = 230;
-  const row = 165;
-  const appRow = 130;
-  const centerGap = 540;
-  const entryRow = stage === 5 ? appRow : row / 2;
-  const appColumns = stage === 5 ? 2 : 1;
-  const user = add(
-    "user",
-    stage >= 4 ? -column : 0,
-    stage >= 4 ? centerGap / 2 + entryRow : row / 2,
-  );
+  function edge(user: Item, y = -245) {
+    const cdn = add("cdn", column, y),
+      store = add("store", column * 2, y);
+    link([user], [cdn]);
+    link([cdn], [store]);
+    return cdn;
+  }
+
+  if (stage === 4 || stage === 6) {
+    const large = stage === 6;
+    const size = large
+      ? { web: 6, app: 10, cache: 3, shards: 4 }
+      : { web: 4, app: 6, cache: 2, shards: 2 };
+    g.shards = Array.from({ length: size.shards }, (_, i) => i);
+    const mid = ((size.shards * 2 - 1) * row) / 2;
+    const user = add("user", 0, mid);
+    edge(user, Math.min(-245, mid - ((size.web - 1) * row) / 2 - 245));
+    const lb = add("lb", column, mid);
+    const web = stack("web", size.web, column * 2, mid, row);
+    const app = stack("app", size.app, column * 3, mid, appRow, 2);
+    const cacheX = column * 4.85;
+    const cache = stack("cache", size.cache, cacheX, mid, row);
+    const route = add("router", cacheX + column, mid);
+    link([user], [lb]);
+    link([lb], web);
+    link(web, app);
+    link(app, cache);
+    link([...app, ...cache], [route]);
+    bundle("웹 서버군", web);
+    bundle("앱 서버군", app);
+    bundle("Redis 클러스터", cache);
+    const dbX = cacheX + column * 2;
+    for (const shard of g.shards) {
+      const y = shard * row * 2;
+      const db = add("db", dbX, y + row / 2, undefined, shard);
+      const copies = [0, row].map((dy) =>
+        add("rep", dbX + column, y + dy, undefined, shard),
+      );
+      link([db], copies);
+      link([route], [db, ...copies]);
+      bundle("샤드 " + (shard + 1) + " DB", [db, ...copies]);
+    }
+    if (large) {
+      const bottom = Math.max(...g.items.map((v) => v.y));
+      g.operations = { folded: true };
+      g.decorations = ["메시지 큐", "로그", "메트릭", "자동화"].map(
+        (name, i) => ({
+          id: "dec-" + i,
+          name,
+          x: column * (i + 2),
+          y: bottom + 220,
+        }),
+      );
+    }
+    return configure(c, g);
+  }
+
+  if (stage === MULTI_CENTER_STAGE) {
+    const centerGap = 720;
+    const layout = [
+      { web: 4, app: 6, cache: 2, rep: 2 },
+      { web: 2, app: 3, cache: 1, rep: 2 },
+    ];
+    const mids = layout.map(
+      ({ web }, dc) => dc * centerGap + ((web - 1) * row) / 2,
+    );
+    const users = mids.map((y, dc) =>
+      add("user", -column, y, dc ? "dc-1" : undefined),
+    );
+    const cdn = edge(users[0], -300);
+    link([users[1]], [cdn]);
+    const dns = add("geodns", 0, (mids[0] + mids[1]) / 2);
+    link(users, [dns]);
+    let primary: Item | undefined;
+    for (const [dc, size] of layout.entries()) {
+      const center = "dc-" + dc;
+      g.centers!.push({
+        id: center,
+        name: dc ? "해외 데이터센터" : "국내 데이터센터",
+        folded: false,
+      });
+      const mid = mids[dc];
+      const lb = add("lb", column, mid, center);
+      const web = stack("web", size.web, column * 2, mid, row, 1, center);
+      const app = stack("app", size.app, column * 3, mid, appRow, 2, center);
+      const cache = stack(
+        "cache",
+        size.cache,
+        column * 4.85,
+        mid,
+        row,
+        1,
+        center,
+      );
+      primary ??= add("db", column * 5.85, mid, center);
+      const copies = stack(
+        "rep",
+        size.rep,
+        column * 6.85,
+        mid,
+        row,
+        1,
+        center,
+      );
+      link([dns], [lb]);
+      link([lb], web);
+      link(web, app);
+      link(app, cache);
+      link(app, [primary]);
+      link(cache, [primary, ...copies]);
+      link([primary], copies);
+      bundle("웹 서버군", web);
+      bundle("앱 서버군", app);
+      bundle("Redis 클러스터", cache);
+      bundle(
+        dc ? "해외 부 DB" : "DB 클러스터",
+        dc ? copies : [primary, ...copies],
+      );
+    }
+    return configure(c, g);
+  }
+
+  const user = add("user", 0, row / 2);
   if (stage === 0) {
     const web = add("web", column, user.y),
       db = add("db", column * 2, user.y);
@@ -104,98 +247,34 @@ export function architecture(c: Config, stage: number): Config {
     link([web], [db]);
     return configure(c, g);
   }
+  if (stage >= 3) edge(user);
+  const lb = add("lb", column, row / 2);
+  const web = [0, row].map((dy) => add("web", column * 2, dy));
+  const app = [appRow, 0, appRow * 2].map((dy) => add("app", column * 3, dy));
+  const db = add(
+    "db",
+    column * (stage >= 3 ? 5 : 4),
+    stage < 2 ? row / 2 : row,
+  );
+  link([user], [lb]);
+  link([lb], web);
+  link(web, app);
+  bundle("웹 서버군", web);
+  bundle("앱 서버군", app);
+  const copies =
+    stage >= 2 ? [0, row * 2].map((dy) => add("rep", db.x, dy)) : [];
+  if (copies.length) {
+    link([db], copies);
+    bundle("DB 클러스터", [db, ...copies]);
+  }
+  let readers = app;
   if (stage >= 3) {
-    const cdn = add("cdn", column, -245),
-      store = add("store", column * 2, -245);
-    link([user], [cdn]);
-    link([cdn], [store]);
+    const cache = add("cache", column * 4, 0);
+    link(app, [cache]);
+    readers = [cache];
   }
-  const ingress = stage >= 4 ? add("geodns", 0, user.y) : user;
-  if (ingress !== user) link([user], [ingress]);
-  const databases: Item[] = [],
-    replicas: Item[] = [],
-    routers: Item[] = [];
-  for (let dc = 0; dc < (stage >= 4 ? 2 : 1); dc++) {
-    const center = stage >= 4 ? "dc-" + dc : undefined;
-    if (center)
-      g.centers!.push({
-        id: center,
-        name: dc ? "해외 데이터센터" : "국내 데이터센터",
-        folded: false,
-      });
-    const y = dc * centerGap;
-    const lb = add("lb", column, y + entryRow, center);
-    const web = [0, row].map((dy) => add("web", column * 2, y + dy, center));
-    const appPositions = [
-      [0, appRow],
-      [0, 0],
-      [0, appRow * 2],
-    ];
-    if (appColumns === 2) appPositions.push([0.85, 0], [0.85, appRow]);
-    const app = appPositions.map(([dx, dy]) =>
-      add("app", column * (3 + dx), y + dy, center),
-    );
-    const db = add(
-      "db",
-      column * (stage >= 4 ? 5 + appColumns : stage >= 3 ? 5 : 4),
-      y + (center || stage < 2 ? entryRow : row),
-      center,
-      center ? dc : undefined,
-    );
-    databases.push(db);
-    link([ingress], [lb]);
-    link([lb], web);
-    link(web, app);
-    bundle("웹 서버군", web);
-    bundle("앱 서버군", app);
-    const copies =
-      stage >= 2
-        ? [0, center ? row : row * 2].map((dy) =>
-            add("rep", db.x + (center ? column : 0), y + dy, center, db.shard),
-          )
-        : [];
-    if (copies.length) {
-      replicas.push(...copies);
-      link([db], copies);
-      bundle("DB 클러스터" + (center ? " " + (dc + 1) : ""), [db, ...copies]);
-    }
-    let readers = app;
-    if (stage >= 3) {
-      const cache = add(
-        "cache",
-        column * (appColumns === 2 ? 4.7 : 4),
-        y + (stage === 5 ? entryRow : 0),
-        center,
-      );
-      link(app, [cache]);
-      readers = [cache];
-    }
-    if (stage >= 4) {
-      const route = add(
-        "router",
-        column * (4 + appColumns),
-        y + entryRow,
-        center,
-      );
-      link([...app, ...readers], [route]);
-      routers.push(route);
-    } else {
-      link(app, [db]);
-      if (readers !== app) link(readers, [db]);
-      link(readers, copies);
-    }
-  }
-  for (const route of routers) link([route], [...databases, ...replicas]);
-  if (stage === 5) {
-    g.operations = { folded: true };
-    g.decorations = ["메시지 큐", "로그", "메트릭", "자동화"].map(
-      (name, i) => ({
-        id: "dec-" + i,
-        name,
-        x: column * (i + 2),
-        y: centerGap + appRow * 2 + 158,
-      }),
-    );
-  }
+  link(app, [db]);
+  if (readers !== app) link(readers, [db]);
+  link(readers, copies);
   return configure(c, g);
 }

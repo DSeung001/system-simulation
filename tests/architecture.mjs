@@ -20,28 +20,49 @@ const base = {
   edge: 0,
   static: 20,
 };
+const stageSlots = {
+  5: { db: 96, rep: 128 },
+  6: { cache: 16, db: 64, rep: 80 },
+};
+const counts = {
+  web: [1, 2, 2, 2, 4, 6, 6],
+  app: [0, 3, 3, 3, 6, 9, 10],
+  db: [1, 1, 1, 1, 2, 1, 4],
+  rep: [0, 0, 2, 2, 4, 4, 8],
+};
+function assertUnderLoad(c, kinds = ["app", "cache", "db", "rep"]) {
+  const result = simulate(c);
+  assert.equal(result.missing, 0);
+  assert.equal(result.error, 0);
+  for (const item of c.graph.items.filter((v) => kinds.includes(v.kind))) {
+    assert.ok(result.instances[item.id].calls > 0, item.id);
+    assert.ok(result.instances[item.id].load < 0.8, item.id);
+  }
+  return result;
+}
 
-test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다", () => {
-  for (let stage = 0; stage <= 5; stage++) {
+test("7개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다", () => {
+  for (let stage = 0; stage <= 6; stage++) {
     const c = architecture(base, stage);
     validateDiagram(c.graph);
+    validateDiagram(JSON.parse(JSON.stringify(c.graph)));
     assert.equal(c.graph.stage, stage);
     for (const key of Object.keys(base).filter(
       (k) => !["nodes", "graph", "slots"].includes(k),
     ))
       assert.deepEqual(c[key], base[key]);
-    assert.deepEqual(
-      c.slots,
-      stage === 5 ? { ...base.slots, cache: 16, db: 64, rep: 80 } : base.slots,
-    );
+    assert.deepEqual(c.slots, { ...base.slots, ...stageSlots[stage] });
     assert.equal(simulate(c).missing, 0);
     assert.deepEqual(simulate(c), simulate(JSON.parse(JSON.stringify(c))));
-    assert.equal(c.nodes.web, stage >= 4 ? 4 : stage === 0 ? 1 : 2);
+    for (const [kind, expected] of Object.entries(counts))
+      assert.equal(c.nodes[kind], expected[stage], `${stage} ${kind}`);
+    assert.equal(c.graph.centers.length, stage === 5 ? 2 : 0);
+    assert.equal(c.nodes.router, stage === 4 || stage === 6 ? 1 : 0);
     assert.equal(
-      c.nodes.app,
-      stage === 5 ? 10 : stage === 4 ? 6 : stage === 0 ? 0 : 3,
+      c.graph.items.filter((v) => v.kind === "user").length,
+      stage === 5 ? 2 : 1,
     );
-    assert.equal(c.nodes.rep, stage >= 4 ? 4 : stage >= 2 ? 2 : 0);
+    assert.equal(c.graph.decorations.length, stage === 6 ? 4 : 0);
     assert.ok(
       c.graph.groups.every((group) => group.folded === group.ids.length >= 3),
     );
@@ -51,7 +72,7 @@ test("6개 단계가 유효하고 설정 유지 및 JSON 왕복을 지원한다"
 test("단계별 사용자 기본값과 직접 지정한 사용자 수를 구분한다", () => {
   let automatic = initial;
   for (const [stage, users] of [
-    1000, 5000, 10000, 25000, 50000, 100000,
+    1000, 5000, 10000, 25000, 50000, 75000, 100000,
   ].entries()) {
     automatic = architecture(automatic, stage);
     assert.equal(automatic.users, users);
@@ -60,42 +81,49 @@ test("단계별 사용자 기본값과 직접 지정한 사용자 수를 구분�
   const saved = JSON.parse(
     JSON.stringify({ ...automatic, users: 10000, usersCustomized: true }),
   );
-  assert.equal(architecture(saved, 5).users, 10000);
+  assert.equal(architecture(saved, 6).users, 10000);
   assert.equal(architecture({ ...initial, users: 4200 }, 4).users, 4200);
 });
 
-test("6단계에서 사용자 10만 명을 앱, Redis, DB가 부하 80% 미만으로 처리한다", () => {
-  const c = architecture({ ...initial, remote: 50 }, 5);
-  assert.equal(c.users, 100_000);
-  const result = simulate(c);
-  assert.equal(result.missing, 0);
-  assert.equal(result.error, 0);
-  for (const item of c.graph.items.filter((v) =>
-    ["cache", "db", "rep"].includes(v.kind),
-  )) {
-    assert.ok(result.instances[item.id].calls > 0);
-    assert.ok(result.instances[item.id].load < 0.8);
-  }
-  for (const center of c.graph.centers) {
-    const apps = c.graph.items.filter(
-      (item) => item.kind === "app" && item.center === center.id,
-    );
-    assert.equal(apps.length, 5);
-    for (const app of apps) {
-      assert.ok(result.instances[app.id].calls > 0);
-      assert.ok(result.instances[app.id].load < 0.8);
-    }
-  }
+test("5단계 샤딩은 단일 센터에서 사용자 5만 명을 부하 80% 미만으로 처리한다", () => {
+  const c = architecture(initial, 4);
+  assert.equal(c.users, 50_000);
+  assert.equal(c.graph.centers.length, 0);
+  assert.deepEqual(c.graph.shards, [0, 1]);
+  assertUnderLoad(c);
 });
 
-test("6단계 슬롯 기본값은 5단계로 돌아갈 때 복원되고 별도 설정은 유지된다", () => {
-  const six = architecture(initial, 5);
-  const adjusted = { ...six, slots: { ...six.slots, cache: 24 } };
+test("6단계 다중 센터는 국내 5만·해외 2만 5천 명을 부하 80% 미만으로 처리한다", () => {
+  const c = architecture({ ...initial, remote: 33 }, 5);
+  assert.equal(c.users, 75_000);
+  assert.equal(c.graph.shards, undefined);
+  assert.ok(c.graph.items.every((v) => v.shard === undefined));
+  assertUnderLoad(c);
+});
+
+test("7단계 운영 블록은 샤딩만으로 사용자 10만 명을 부하 80% 미만으로 처리한다", () => {
+  const c = architecture(initial, 6);
+  assert.equal(c.users, 100_000);
+  assert.equal(c.graph.centers.length, 0);
+  assert.deepEqual(c.graph.shards, [0, 1, 2, 3]);
+  assert.equal(c.graph.items.filter((v) => v.kind === "app").length, 10);
+  assertUnderLoad(c);
+});
+
+test("단계별 슬롯 기본값은 단계 전환 시 복원되고 별도 설정은 유지된다", () => {
+  const seven = architecture(initial, 6);
+  const adjusted = { ...seven, slots: { ...seven.slots, cache: 24 } };
   assert.deepEqual(architecture(adjusted, 4).slots, {
     ...initial.slots,
     cache: 24,
   });
-  assert.equal(architecture(adjusted, 5).slots.cache, 24);
+  assert.equal(architecture(adjusted, 6).slots.cache, 24);
+  const six = architecture(initial, 5);
+  assert.deepEqual(architecture(six, 6).slots, {
+    ...initial.slots,
+    ...stageSlots[6],
+  });
+  assert.deepEqual(architecture(six, 3).slots, initial.slots);
 });
 
 test("센터·클러스터 접기와 이름 변경, 표시 전용 블록은 계산을 바꾸지 않는다", () => {
@@ -109,16 +137,19 @@ test("센터·클러스터 접기와 이름 변경, 표시 전용 블록은 계�
   assert.equal(edited.groups[0].name, "주문 웹");
   assert.deepEqual(resolved(edited), resolved(g));
   assert.deepEqual(simulate(configure(c, edited)), simulate(c));
+  const ops = architecture(base, 6);
   assert.deepEqual(
-    simulate(configure(c, { ...g, decorations: [], operations: undefined })),
-    simulate(c),
+    simulate(
+      configure(ops, { ...ops.graph, decorations: [], operations: undefined }),
+    ),
+    simulate(ops),
   );
   assert.equal(renameGroup(g, g.groups[0].ids[0], " "), g);
   assert.equal(renameGroup(g, g.groups[0].ids[0], "x".repeat(25)), g);
   validateDiagram(edited);
 });
 
-test("지역 진입과 샤드 소유권, 읽기·쓰기·복제 분리", () => {
+test("샤드 소유권과 읽기·쓰기·복제 분리", () => {
   const c = architecture({ ...base, static: 0, remote: 0, skew: 0 }, 4);
   const reads = simulate({ ...c, read: 100 }),
     writes = simulate({ ...c, read: 0 });
@@ -140,29 +171,58 @@ test("지역 진입과 샤드 소유권, 읽기·쓰기·복제 분리", () => {
     }
     assert.ok(Math.abs(totalReads - writes.operations[db.id].write) < 1e-6);
   }
-  const lbs = c.graph.items.filter((v) => v.kind === "lb");
-  assert.ok(reads.instances[lbs[0].id].calls > 0);
-  assert.equal(reads.instances[lbs[1].id], undefined);
-  const dns = c.graph.items.find((v) => v.kind === "geodns");
-  const mixed = simulate({ ...c, remote: 50, read: 100 });
-  assert.equal(mixed.missing, 0);
-  const [domesticFlow, overseasFlow] = lbs.map(
-    (lb) => mixed.flows[dns.id + "-" + lb.id],
-  );
-  assert.ok(domesticFlow > 0 && overseasFlow > 0);
-  assert.ok(
-    Math.abs(domesticFlow / (domesticFlow + overseasFlow) - 0.5) < 0.03,
-  );
-  const foreign = simulate({ ...c, remote: 100, read: 100 });
-  assert.ok(foreign.instances[lbs[1].id].calls > 0);
-  assert.equal(foreign.instances[lbs[0].id], undefined);
   const concentrated = simulate({ ...c, skew: 100, read: 0 });
   const dbs = c.graph.items.filter((v) => v.kind === "db");
   assert.ok(concentrated.operations[dbs[0].id].write > 0);
   assert.equal(concentrated.operations[dbs[1].id], undefined);
-  const local = simulate({ ...c, skew: 100, remote: 0, read: 0 });
-  const distant = simulate({ ...c, skew: 100, remote: 100, read: 0 });
-  assert.ok(Math.abs(distant.avg - local.avg - c.lat[12] / 1e6) < 1e-6);
+});
+
+test("해외 사용자는 해외 센터로 진입하고 쓰기만 국내 주 DB로 건넌다", () => {
+  const c = architecture({ ...base, static: 0, remote: 0, skew: 0 }, 5);
+  const g = c.graph;
+  const [domestic, overseas] = g.items.filter((v) => v.kind === "user");
+  assert.equal(domestic.center, undefined);
+  assert.equal(overseas.center, "dc-1");
+  const dns = g.items.find((v) => v.kind === "geodns");
+  const lbs = g.items.filter((v) => v.kind === "lb");
+  const primary = g.items.find((v) => v.kind === "db");
+  assert.equal(primary.center, "dc-0");
+  const reps = (center) =>
+    g.items.filter((v) => v.kind === "rep" && v.center === center);
+
+  const local = simulate({ ...c, read: 100 });
+  assert.ok(local.instances[lbs[0].id].calls > 0);
+  assert.equal(local.instances[lbs[1].id], undefined);
+
+  const mixed = simulate({ ...c, remote: 50, read: 100 });
+  assert.equal(mixed.missing, 0);
+  const domesticFlow = mixed.flows[domestic.id + "-" + dns.id];
+  const overseasFlow = mixed.flows[overseas.id + "-" + dns.id];
+  assert.ok(
+    Math.abs(overseasFlow / (domesticFlow + overseasFlow) - 0.5) < 0.03,
+  );
+  assert.ok(mixed.flows[dns.id + "-" + lbs[0].id] > 0);
+  assert.ok(mixed.flows[dns.id + "-" + lbs[1].id] > 0);
+
+  const foreignReads = simulate({ ...c, remote: 100, read: 100 });
+  assert.equal(foreignReads.flows[domestic.id + "-" + dns.id], undefined);
+  assert.equal(foreignReads.instances[lbs[0].id], undefined);
+  for (const rep of reps("dc-1"))
+    assert.ok(foreignReads.operations[rep.id].read > 0);
+  for (const rep of reps("dc-0"))
+    assert.equal(foreignReads.operations[rep.id]?.read ?? 0, 0);
+
+  const localWrites = simulate({ ...c, remote: 0, read: 0 });
+  const foreignWrites = simulate({ ...c, remote: 100, read: 0 });
+  assert.ok(foreignWrites.operations[primary.id].write > 0);
+  for (const rep of [...reps("dc-0"), ...reps("dc-1")])
+    assert.equal(
+      foreignWrites.operations[rep.id].copy,
+      foreignWrites.operations[primary.id].write,
+    );
+  assert.ok(
+    Math.abs(foreignWrites.avg - localWrites.avg - c.lat[12] / 1e6) < 1,
+  );
 });
 
 test("부 DB 삭제·복제 연결 해제 시 같은 샤드 주 DB로 조회하고 경로 누락은 실패한다", () => {
@@ -198,17 +258,27 @@ test("추가 메타데이터의 잘못된 참조와 표시 블록 연결은 거�
   assert.throws(() =>
     validateDiagram({
       ...g,
-      items: g.items.map((i, n) => (n === 1 ? { ...i, center: "missing" } : i)),
+      items: g.items.map((i, n) => (n === 2 ? { ...i, center: "missing" } : i)),
     }),
   );
   assert.throws(() =>
     validateDiagram({
       ...g,
-      links: [...g.links, { source: "n0", target: "dec-0" }],
+      items: g.items.map((i) => (i.kind === "user" ? { ...i, center: undefined } : i)),
     }),
   );
   assert.throws(() =>
-    validateDiagram({ ...g, decorations: [{ ...g.decorations[0], x: NaN }] }),
+    validateDiagram({ ...g, centers: undefined }),
+  );
+  const ops = architecture(base, 6).graph;
+  assert.throws(() =>
+    validateDiagram({
+      ...ops,
+      links: [...ops.links, { source: "n0", target: "dec-0" }],
+    }),
+  );
+  assert.throws(() =>
+    validateDiagram({ ...ops, decorations: [{ ...ops.decorations[0], x: NaN }] }),
   );
 });
 
@@ -229,7 +299,7 @@ test("단일 서버는 로드 밸런서 없이 웹 서버와 DB로 시작한다"
   assert.equal(c.graph.groups.length, 0);
 });
 test("운영 묶음의 접힘 상태를 저장하며 계산에는 참여하지 않는다", () => {
-  const c = architecture(base, 5);
+  const c = architecture(base, 6);
   assert.equal(c.graph.operations.folded, true);
   assert.equal(c.graph.decorations.length, 4);
   const expanded = toggleOperations(c.graph);

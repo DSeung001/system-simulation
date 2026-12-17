@@ -157,7 +157,7 @@ export function simulate(c: Config, limit = 15000) {
   const traces: Record<string, Trace> = {},
     results: number[] = [];
   const g = diagram(c),
-    { out, root } = router(g);
+    { out, root, entries } = router(g);
   const explicitCenters = !!g.centers?.length;
   const shardIds =
     g.shards ??
@@ -216,6 +216,9 @@ export function simulate(c: Config, limit = 15000) {
 
     let bg = false,
       at = root;
+    const overseas = rand() * 100 < c.remote;
+    const entryCenter = g.centers?.[overseas ? 1 : 0]?.id;
+    at = entries.find((v) => v.center === entryCenter) ?? root;
     function add(ms: number, formula: string, unit = at, displayName?: string) {
       const id = unit.kind === "user" ? "" : unit.kind;
       const name = displayName ?? (id ? names[id] : "클라이언트 통신");
@@ -231,8 +234,6 @@ export function simulate(c: Config, limit = 15000) {
         async: bg,
       });
     }
-    const overseas = rand() * 100 < c.remote;
-    const entryCenter = g.centers?.[overseas ? 1 : 0]?.id;
     const userKey = Math.imul(i + 1, 2654435761) >>> 0;
     const shard =
       userKey % 100 < c.skew

@@ -92,7 +92,9 @@ export function validateDiagram(g: Diagram) {
     !Array.isArray(g.links) ||
     g.items.length > 193 ||
     g.links.length > 5000 ||
-    g.items.filter((i) => i.kind === "user").length !== 1
+    g.items.filter((i) => i.kind === "user" && i.center === undefined)
+      .length !== 1 ||
+    g.items.filter((i) => i.kind === "user").length > 2
   )
     throw Error();
   const ids = new Set();
@@ -109,7 +111,7 @@ export function validateDiagram(g: Diagram) {
   }
   if (
     g.stage !== undefined &&
-    (!Number.isInteger(g.stage) || g.stage < 0 || g.stage > 5)
+    (!Number.isInteger(g.stage) || g.stage < 0 || g.stage > 6)
   )
     throw Error();
   if (
@@ -141,7 +143,7 @@ export function validateDiagram(g: Diagram) {
   for (const i of g.items) {
     if (
       i.center !== undefined &&
-      (!g.centers?.some((c) => c.id === i.center) || i.kind === "user")
+      !g.centers?.some((c) => c.id === i.center)
     )
       throw Error();
     if (
@@ -367,9 +369,10 @@ export function insert(
         if (l.target === copy.id) link(l.source, id);
       }
     } else if (kind === "cdn") {
-      const root = g.items.find((v) => v.kind === "user")!;
-      link(root.id, id);
-      for (const e of g.links) if (e.source === root.id) link(id, e.target);
+      for (const root of g.items.filter((v) => v.kind === "user")) {
+        link(root.id, id);
+        for (const e of g.links) if (e.source === root.id) link(id, e.target);
+      }
     } else if (kind === "cache" || kind === "rep") {
       for (const e of resolved(g)) {
         const db = g.items.find((v) => v.id === e.target);
@@ -386,7 +389,8 @@ export function insert(
 // Route each request along the drawn links. Select a tier by request type,
 // then split traffic between peers within that tier.
 export function router(g: Diagram) {
-  const root = g.items.find((v) => v.kind === "user")!;
+  const root = g.items.find((v) => v.kind === "user" && !v.center)!;
+  const entries = g.items.filter((v) => v.kind === "user" && v.center);
   const index = new Map(g.items.map((v) => [v.id, v]));
   const out: Record<string, Partial<Record<Kind, Item[]>>> = {};
   for (const v of g.items) out[v.id] = {};
@@ -394,7 +398,7 @@ export function router(g: Diagram) {
     const v = index.get(l.target)!;
     (out[l.source][v.kind] ??= []).push(v);
   }
-  return { out, root };
+  return { out, root, entries };
 }
 export function attachReplica(g: Diagram, primary: string): Diagram {
   if (!g.items.some((v) => v.id === primary && v.kind === "db")) return g;
