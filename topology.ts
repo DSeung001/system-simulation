@@ -1,9 +1,17 @@
 import type { Config, Key } from "./model.ts";
 export type Kind = Key | "user";
+export const nodeRoles = {
+  read: "조회 API",
+  write: "쓰기 API",
+} as const;
+export type NodeRole = keyof typeof nodeRoles;
+export const supportsRole = (kind: Kind) => kind === "web" || kind === "app";
 export type Point = { x: number; y: number };
 export type Item = Point & {
   id: string;
   kind: Kind;
+  role?: NodeRole;
+  localData?: boolean;
   center?: string;
   shard?: number;
 };
@@ -101,6 +109,10 @@ export function validateDiagram(g: Diagram) {
   for (const v of g.items) {
     if (
       !Object.hasOwn(destinations, v.kind) ||
+      (v.role !== undefined &&
+        (!supportsRole(v.kind) || (v.role !== "read" && v.role !== "write"))) ||
+      (v.localData !== undefined &&
+        (!supportsRole(v.kind) || typeof v.localData !== "boolean")) ||
       !/^n\d+$/.test(v.id) ||
       ids.has(v.id) ||
       ![v.x, v.y].every((x) => Number.isFinite(x) && Math.abs(x) < 1e6) ||
@@ -351,7 +363,14 @@ export function insert(
         kind,
         x,
         y,
-        ...(auto && copy ? { center: copy.center, shard: copy.shard } : {}),
+        ...(auto && copy
+          ? {
+              center: copy.center,
+              shard: copy.shard,
+              role: copy.role,
+              localData: copy.localData,
+            }
+          : {}),
       },
     ],
     links: [...g.links],

@@ -164,6 +164,19 @@ select {
 .layout {
   border-top: 1px solid var(--line);
 }
+.scenario-details {
+  margin-top: 14px;
+  padding: 12px 16px;
+}
+.scenario-details p {
+  margin: 0 0 6px;
+}
+.scenario-details p:last-child {
+  margin-bottom: 0;
+}
+.scenario-details .row {
+  flex-wrap: wrap;
+}
 .traffic {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

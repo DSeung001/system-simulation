@@ -28,7 +28,13 @@ import {
   MemoryStick,
   Workflow,
 } from "lucide-react";
-import { names, type Config, type Result, type Key } from "./model.ts";
+import {
+  names,
+  roleName,
+  type Config,
+  type Result,
+  type Key,
+} from "./model.ts";
 export const icons: Record<string, typeof Users> = {
   user: Users,
   geodns: Globe,
@@ -317,6 +323,8 @@ function Cluster({ data }: { data: BoxNode["data"] }) {
   );
 }
 const types = { box: Box, cluster: Cluster };
+const mobileColumnSpacing = 1.3;
+const mobileRowSpacing = 0.86;
 export function Graph({
   c,
   r,
@@ -380,7 +388,7 @@ export function Graph({
   function renderNodes(): BoxNode[] {
     const children: BoxNode[] = g.items
       .filter((i) => representative(i.id) === i.id)
-      .map(({ id, kind: k, x, y, center, shard }) => {
+      .map(({ id, kind: k, x, y, center, shard, role }) => {
         const b = grouped(id),
           members = b?.ids ?? [id];
         if (b) {
@@ -393,13 +401,20 @@ export function Graph({
         return {
           id,
           type: "box",
-          position: vertical ? { x: y * 1.18, y: x * 0.71 } : { x, y },
-          ariaLabel: b ? `${b.name} ${members.length}대 펼치기` : names[k],
+          position: vertical
+            ? { x: y * mobileColumnSpacing, y: x * mobileRowSpacing }
+            : { x, y },
+          ariaLabel: b
+            ? `${b.name} ${members.length}대 펼치기`
+            : role
+              ? roleName(role, c.coupon)
+              : names[k],
           data: {
             k,
             group: b?.name,
-            label:
-              k === "user" && splitUsers
+            label: role
+              ? roleName(role, c.coupon)
+              : k === "user" && splitUsers
                 ? center
                   ? "해외 사용자"
                   : "국내 사용자"
@@ -558,7 +573,7 @@ export function Graph({
       type: "box",
       ariaLabel: operationsFolded ? "운영 펼치기" : d.name,
       position: vertical
-        ? { x: d.y * 1.18, y: d.x * 0.71 }
+        ? { x: d.y * mobileColumnSpacing, y: d.x * mobileRowSpacing }
         : { x: d.x, y: d.y },
       data: {
         k: "mq",
@@ -787,8 +802,8 @@ export function Graph({
           if (!original) return;
           const shiftX = node.position.x - original.position.x,
             shiftY = node.position.y - original.position.y;
-          const dx = vertical ? shiftY / 0.71 : shiftX,
-            dy = vertical ? shiftX / 1.18 : shiftY;
+          const dx = vertical ? shiftY / mobileRowSpacing : shiftX,
+            dy = vertical ? shiftX / mobileColumnSpacing : shiftY;
           const ids =
             centers.find(
               (c) => c.id === node.id || (c.folded && c.ids[0] === node.id),

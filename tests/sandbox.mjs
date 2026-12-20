@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { initial, simulate, presets, preset } from "../model.ts";
+import { couponPhase, initial, simulate, presets, preset } from "../model.ts";
 import {
   diagram,
   configure,
@@ -8,6 +8,7 @@ import {
   remove,
   valid,
   validateDiagram,
+  renameGroup,
 } from "../topology.ts";
 const base = diagram(initial);
 const run = (g, extra = {}) =>
@@ -17,12 +18,48 @@ test("모든 시나리오가 유효한 경로로 구성되고 직렬화된다", 
     const c = preset(i),
       g = diagram(c);
     validateDiagram(g);
-    assert.equal(simulate(c).missing, 0);
+    const result = simulate(c);
+    assert.equal(result.missing, 0);
+    assert.ok(
+      Object.values(result.instances).every((instance) => instance.load < 0.8),
+      presets[i][0],
+    );
     assert.deepEqual(
       simulate(c),
       simulate(JSON.parse(JSON.stringify(configure(c, g)))),
     );
   });
+});
+test("쿠폰 요청은 역할에 따라 전달되고 행사 피크가 발급 부하를 높인다", () => {
+  const normal = preset(
+    presets.findIndex(([name]) => name.includes("쿠폰 발급")),
+  );
+  const peak = couponPhase(normal, "event");
+  const graph = diagram(peak);
+  const read = graph.items.find((item) => item.role === "read");
+  const write = graph.items.find((item) => item.role === "write");
+  const before = simulate(normal);
+  const after = simulate(peak);
+  assert.equal(after.rps, 2000);
+  assert.equal(after.missing, 0);
+  assert.ok(after.instances[write.id].calls > before.instances[write.id].calls);
+  assert.ok(
+    Object.values(after.instances).some((instance) => instance.load >= 0.8),
+  );
+  for (const type of ["행사·쿠폰 조회", "발급 상태 확인"]) {
+    assert.equal(
+      after.traces[type].steps.find((step) => step.id === "app").instance,
+      read.id,
+    );
+  }
+  assert.equal(
+    after.traces["쿠폰 발급 요청"].steps.find((step) => step.id === "app")
+      .instance,
+    write.id,
+  );
+  const renamed = renameGroup(graph, read.id, "이름 변경");
+  assert.notDeepEqual(renamed.groups, graph.groups);
+  assert.deepEqual(simulate(configure(peak, renamed)), after);
 });
 test("서버 추가만으로 처리량이 늘어나지 않는다", () => {
   const g = insert(base, "web");

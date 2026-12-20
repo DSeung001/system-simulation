@@ -15,7 +15,10 @@ import {
   remove,
   validateDiagram,
   configure,
+  nodeRoles,
+  supportsRole,
   type Diagram,
+  type NodeRole,
 } from "./topology.ts";
 import { useState, useRef, useEffect, useReducer } from "react";
 import { createRoot } from "react-dom/client";
@@ -52,6 +55,10 @@ import {
   initial,
   presets,
   preset,
+  couponPhase,
+  couponTraffic,
+  couponMonthlyRequests,
+  roleName,
   names,
   labels,
   times,
@@ -124,7 +131,8 @@ function validate(v: Config) {
     !Array.isArray(v.lat) ||
     v.lat.length !== times.length ||
     v.lat.some((x) => !(x > 0 && x <= 1e10 && Number.isFinite(x))) ||
-    ![v.daily, v.region, v.ssd].every((x) => [0, 1].includes(x))
+    ![v.daily, v.region, v.ssd].every((x) => [0, 1].includes(x)) ||
+    (v.coupon !== undefined && v.coupon !== "normal" && v.coupon !== "event")
   )
     throw Error();
   if (v.graph) {
@@ -137,7 +145,7 @@ function load(): Config {
   try {
     return validate(JSON.parse(localStorage.getItem("scale-v1")!));
   } catch {
-    return initial;
+    return preset(0);
   }
 }
 function suggest(c: Config, r: Result) {
@@ -351,6 +359,8 @@ function App() {
     tooltip(null);
   }, [page]);
   const g = diagram(c);
+  const selectedNode = g.items.find((item) => item.id === selected);
+  const scenarioDescription = presets[scenario]?.[2];
   const previous = old
     ? configure(old.config, diagram(old.config)).nodes
     : null;
@@ -587,6 +597,52 @@ function App() {
           </button>
         </section>
         <div className="layout">
+          {(scenarioDescription || c.coupon) && (
+            <section
+              className="panel scenario-details"
+              aria-label="시나리오 설명"
+            >
+              {scenarioDescription && <p>{scenarioDescription}</p>}
+              {c.coupon && (
+                <>
+                  <p>
+                    가입자 {fmt(couponTraffic.registered / 10000)}만 명 · 월간
+                    활성 {fmt(couponTraffic.monthlyActive / 10000)}만 명 · 활성
+                    사용자당 월 {couponTraffic.requestsPerActive}회
+                  </p>
+                  <p>
+                    월 {fmt(couponMonthlyRequests)}건 (30일 평균{" "}
+                    {fmt(couponMonthlyRequests / (30 * 86400))} RPS) · 조회 90%
+                    · 발급 요청 5% · 상태 확인 5%
+                  </p>
+                  <div className="row">
+                    <span>
+                      {c.coupon === "event" ? "행사 오픈" : "평시"} ·{" "}
+                      {fmt(r.rps)} RPS
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        save(state);
+                        set(
+                          couponPhase(
+                            c,
+                            c.coupon === "event" ? "normal" : "event",
+                          ),
+                        );
+                      }}
+                    >
+                      {c.coupon === "event" ? "평시로 돌아가기" : "행사 시작"}
+                    </button>
+                    <small>
+                      오픈 후 {couponTraffic.eventMinutes}분 ·{" "}
+                      {fmt(couponTraffic.eventRps)} RPS
+                    </small>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
           {traffic && (
             <aside className="panel traffic">
               {toggle("daily", "동시 사용자", "DAU")}
@@ -1117,6 +1173,31 @@ function App() {
                 선택한 요소 · {names[node]}　
                 {fmt(r.instances[selected]?.calls || 0)} RPS
               </p>
+              {selectedNode && supportsRole(selectedNode.kind) && (
+                <label>
+                  노드 역할
+                  <select
+                    value={selectedNode.role ?? ""}
+                    onChange={(event) => {
+                      const role = (event.target.value || undefined) as
+                        NodeRole | undefined;
+                      edit({
+                        ...g,
+                        items: g.items.map((item) =>
+                          item.id === selected ? { ...item, role } : item,
+                        ),
+                      });
+                    }}
+                  >
+                    <option value="">공용</option>
+                    {(Object.keys(nodeRoles) as NodeRole[]).map((role) => (
+                      <option key={role} value={role}>
+                        {roleName(role, c.coupon)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {(node === "db" || node === "rep") && (
                 <div className="db-info">
                   <strong>{operationText(r, [selected]) || "작업 0"} /s</strong>

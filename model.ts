@@ -1,4 +1,10 @@
-import { diagram, router, type Diagram, type Kind } from "./topology.ts";
+import {
+  diagram,
+  nodeRoles,
+  router,
+  type Diagram,
+  type Kind,
+} from "./topology.ts";
 export const labels = [
   "L1 캐시 참조",
   "분기 예측 실패",
@@ -89,27 +95,129 @@ export const initial = {
 export type Config = typeof initial & {
   graph?: Diagram;
   usersCustomized?: boolean;
+  coupon?: "normal" | "event";
 };
 export type Key = keyof Config["nodes"];
-export const presets = [
-  ["게시판", {}],
+export const roleName = (
+  role: keyof typeof nodeRoles,
+  coupon?: Config["coupon"],
+) =>
+  role === "write" ? (coupon ? "발급 API" : "주문·쓰기 API") : nodeRoles[role];
+type Preset = Omit<Partial<Config>, "nodes" | "slots"> & {
+  nodes?: Partial<Config["nodes"]>;
+  slots?: Partial<Config["slots"]>;
+  layout?: "standalone" | "roles";
+};
+export const couponTraffic = {
+  registered: 50_000_000,
+  monthlyActive: 10_000_000,
+  requestsPerActive: 24,
+  eventRps: 2000,
+  eventMinutes: 15,
+};
+export const couponMonthlyRequests =
+  couponTraffic.monthlyActive * couponTraffic.requestsPerActive;
+const normalCouponRps =
+  (couponMonthlyRequests -
+    couponTraffic.eventRps * couponTraffic.eventMinutes * 60) /
+  (30 * 86400 - couponTraffic.eventMinutes * 60);
+
+export function couponPhase(
+  c: Config,
+  phase: NonNullable<Config["coupon"]>,
+): Config {
+  return {
+    ...c,
+    coupon: phase,
+    daily: 0,
+    users:
+      phase === "event" ? couponTraffic.eventRps : Math.round(normalCouponRps),
+    rate: 1,
+    read: phase === "event" ? 55 : 95,
+    static: 0,
+  };
+}
+
+export const presets: ReadonlyArray<readonly [string, Preset, string?]> = [
+  ["게시판", { users: 6000 }],
 
   ["단일 서버", { nodes: { lb: 0, web: 1 }, users: 1000 }],
   ["쇼핑몰", { nodes: { store: 1, cdn: 1 }, static: 55, size: 128, read: 75 }],
   [
     "SNS 피드",
-    { nodes: { cache: 1, app: 2 }, read: 95, users: 50000, skew: 35 },
+    { nodes: { cache: 1, app: 2 }, read: 95, users: 6000, skew: 35 },
   ],
-  ["주·부 DB", { nodes: { web: 3, rep: 1 }, static: 0 }],
-] as const;
+  ["주·부 DB", { nodes: { web: 3, rep: 1 }, users: 6000, static: 0 }],
+  [
+    "스타트업 쇼핑몰",
+    {
+      layout: "standalone",
+      nodes: { lb: 0, web: 1, db: 0 },
+      users: 100,
+      static: 0,
+    },
+    "상품 조회와 주문을 단일 서버에서 처리합니다. 트래픽을 높여 웹 서버의 처리 한계를 확인하세요.",
+  ],
+  [
+    "중견기업 쇼핑몰",
+    { nodes: { web: 3 }, users: 1000, static: 0 },
+    "로드 밸런서가 같은 쇼핑몰의 상품 조회와 주문을 웹 서버에 분산합니다. 웹 서버를 늘리며 DB 부하를 비교하세요.",
+  ],
+  [
+    "대기업 쇼핑몰",
+    {
+      layout: "roles",
+      nodes: { web: 2, app: 4, db: 2, rep: 2, cache: 1 },
+      slots: { rep: 96, app: 16 },
+      static: 0,
+    },
+    "상품 조회와 주문을 각 역할의 API에 전달합니다. 조회 요청은 캐시와 읽기 복제본을 사용합니다.",
+  ],
+  [
+    "5천만 사용자 쿠폰 발급",
+    {
+      layout: "roles",
+      coupon: "normal",
+      nodes: { web: 1, app: 2, cache: 1 },
+      slots: { db: 1 },
+      size: 8,
+      ssd: 1,
+    },
+    "뷰티 쇼핑몰의 할인 행사를 가정합니다. 행사 오픈 때 조회와 발급의 부하가 어떻게 달라지는지 확인하세요.",
+  ],
+];
 export function preset(i: number): Config {
-  let p = presets[i][1];
-  const config: Config = {
+  const { layout, ...p } = (presets[i] ?? presets[0])[1];
+  let config: Config = {
     ...initial,
     ...p,
     usersCustomized: false,
-    nodes: { ...initial.nodes, ...("nodes" in p ? p.nodes : {}) },
+    nodes: { ...initial.nodes, ...p.nodes },
+    slots: { ...initial.slots, ...p.slots },
   };
+  if (config.coupon) config = couponPhase(config, "normal");
+  if (layout) {
+    const graph = diagram(config);
+    if (layout === "standalone") {
+      graph.items.find((item) => item.kind === "web")!.localData = true;
+    }
+    const apps = graph.items.filter((item) => item.kind === "app");
+    if (apps.length) {
+      const appIds = apps.map((item) => item.id);
+      graph.groups = [
+        ...(graph.groups ?? []),
+        {
+          name: config.coupon ? "쿠폰 서비스" : "쇼핑몰 API 클러스터",
+          ids: appIds,
+          folded: false,
+        },
+      ];
+      apps.forEach((item, index) => {
+        item.role = index < apps.length / 2 ? "read" : "write";
+      });
+    }
+    config.graph = graph;
+  }
   return config;
 }
 export const traffic = (c: Config) =>
@@ -221,7 +329,13 @@ export function simulate(c: Config, limit = 15000) {
     at = entries.find((v) => v.center === entryCenter) ?? root;
     function add(ms: number, formula: string, unit = at, displayName?: string) {
       const id = unit.kind === "user" ? "" : unit.kind;
-      const name = displayName ?? (id ? names[id] : "클라이언트 통신");
+      const name =
+        displayName ??
+        (unit.role
+          ? roleName(unit.role, c.coupon)
+          : id
+            ? names[id]
+            : "클라이언트 통신");
       tr.steps.push({
         id,
         instance: unit.id,
@@ -244,7 +358,17 @@ export function simulate(c: Config, limit = 15000) {
       read = rand() * 100 < c.read;
     const edgeHit = rand() * 100 < c.edge,
       cacheHit = rand() * 100 < c.hit;
-    tr.kind = asset ? "정적 파일" : read ? "DB 읽기" : "쓰기";
+    const couponStatus = !!c.coupon && !asset && read && rand() * c.read < 5;
+    const couponRequest =
+      c.coupon && !asset
+        ? couponStatus
+          ? "발급 상태 확인"
+          : read
+            ? "행사·쿠폰 조회"
+            : "쿠폰 발급 요청"
+        : undefined;
+    tr.kind =
+      couponRequest ?? (asset ? "정적 파일" : read ? "DB 읽기" : "쓰기");
     add((far ? t[12] : c.base) + transfer, "왕복 지연 + 응답 전송");
     let done = false;
     while (!done) {
@@ -259,7 +383,7 @@ export function simulate(c: Config, limit = 15000) {
               "lb",
               "web",
               "app",
-              "cache",
+              ...(couponStatus ? [] : (["cache"] as const)),
               "router",
               "rep",
               ...storage,
@@ -283,6 +407,11 @@ export function simulate(c: Config, limit = 15000) {
           add(disk, "로컬 파일 읽기");
           break;
         }
+        if (!asset && at.localData) {
+          record(at.id, read ? "read" : "write");
+          add(disk, read ? "로컬 데이터 읽기" : "로컬 데이터 쓰기");
+          break;
+        }
         missing++;
         failed++;
         tr.failed = true;
@@ -291,6 +420,13 @@ export function simulate(c: Config, limit = 15000) {
         break;
       }
       let candidates = paths[kind]!;
+      const role = asset || read ? "read" : "write";
+      if (candidates.some((item) => item.role)) {
+        const dedicated = candidates.filter((item) => item.role === role);
+        candidates = dedicated.length
+          ? dedicated
+          : candidates.filter((item) => !item.role);
+      }
       if (explicitCenters && kind === "lb")
         candidates = candidates.filter((v) => v.center === entryCenter);
       if (at.kind === "router" && (kind === "db" || kind === "rep")) {
@@ -386,7 +522,7 @@ export function simulate(c: Config, limit = 15000) {
           );
           if (cacheHit) {
             done = true;
-            tr.kind = "Redis 적중";
+            if (!couponRequest) tr.kind = "Redis 적중";
           }
           break;
         case "mq":
@@ -413,7 +549,7 @@ export function simulate(c: Config, limit = 15000) {
           const op = read ? "read" : "write";
           record(at.id, op);
           record(edge, op);
-          if (read) tr.kind = names[kind] + " 읽기";
+          if (read && !couponRequest) tr.kind = names[kind] + " 읽기";
           if (at.shard !== undefined)
             tr.kind += ` · ${g.centers?.find((c) => c.id === at.center)?.name ?? ""} · 샤드 ${at.shard + 1}`;
           add(
