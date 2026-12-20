@@ -74,7 +74,6 @@ button.icon {
 header,
 .brand,
 nav,
-.top,
 .row,
 .bar,
 .legend,
@@ -140,51 +139,90 @@ b,
 a {
   color: var(--blue);
 }
-.top {
-  padding: 14px 0;
-}
-.top,
-.map .bar {
-  min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
-}
-.top > *,
-.map .bar > * {
-  flex: 0 0 auto;
-}
-.top select {
-  margin-left: auto;
-}
 button,
 select {
   border-radius: 6px;
 }
-.top [aria-expanded="true"] {
+.map-heading,
+.simulator-toolbar,
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.map-heading {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-top: 12px;
+}
+.map-heading .snapshot {
+  margin-left: auto;
+}
+.simulator-toolbar {
+  position: relative;
+  z-index: 2;
+  padding: 10px 0;
+}
+.simulator-toolbar button,
+.simulator-toolbar select {
+  padding-inline: 8px;
+}
+.simulator-toolbar > select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.simulator-toolbar > button {
+  flex: 0 0 auto;
+}
+.toolbar-actions {
+  margin-left: auto;
+}
+.toolbar-more {
+  display: none;
+}
+.simulator-toolbar [aria-expanded="true"] {
   background: #edf4ff;
   color: var(--blue);
 }
-.top [aria-expanded="true"] svg:last-child {
+.simulator-toolbar
+  [aria-controls="toolbar-traffic"][aria-expanded="true"]
+  svg:last-child {
   transform: rotate(180deg);
+}
+@media (max-width: 1240px) {
+  .simulator-toolbar > select {
+    flex: 1;
+  }
+  .toolbar-more {
+    display: inline-flex;
+  }
+  .toolbar-actions {
+    display: none;
+    position: absolute;
+    inset: 100% 0 auto auto;
+    width: min(320px, 100%);
+    max-height: min(340px, 60dvh);
+    overflow: auto;
+    padding: 8px;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px #17243c29;
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .toolbar-actions.is-open {
+    display: flex;
+  }
+  .toolbar-actions .architecture-select {
+    max-width: none;
+  }
 }
 .snapshot {
   font-size: 13px;
 }
 .layout {
   border-top: 1px solid var(--line);
-}
-.scenario-details {
-  margin-top: 14px;
-  padding: 12px 16px;
-}
-.scenario-details p {
-  margin: 0 0 6px;
-}
-.scenario-details p:last-child {
-  margin-bottom: 0;
-}
-.scenario-details .row {
-  flex-wrap: wrap;
 }
 .traffic {
   display: grid;
@@ -194,6 +232,9 @@ select {
   padding: 16px;
   background: #f8faff;
   border-bottom: 1px solid var(--line);
+}
+.traffic[hidden] {
+  display: none;
 }
 .switch {
   display: flex;
@@ -295,6 +336,7 @@ input::-webkit-slider-thumb {
   z-index: 5;
   background: white;
   padding: 0 16px;
+  overflow-y: auto;
 }
 .large .canvas {
   height: calc(100dvh - 118px);
@@ -591,18 +633,12 @@ summary {
     gap: 3px;
   }
   nav button,
-  .bar button,
-  .top button,
-  .top select {
+  .bar button {
     padding: 0 8px;
     font-size: 12px;
   }
-  .top,
   .bar {
     gap: 6px;
-  }
-  .snapshot {
-    order: 4;
   }
   .traffic {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -633,27 +669,18 @@ summary {
   nav button:first-child {
     padding-left: 0;
   }
-  .top {
-    padding: 10px 0;
-  }
-  .top select {
-    margin: 0;
-  }
-  .top button,
-  .top select {
+  .simulator-toolbar button,
+  .simulator-toolbar select {
     padding: 0 5px;
     gap: 3px;
     font-size: 11px;
   }
-  .top button svg {
+  .simulator-toolbar button svg {
     width: 14px;
   }
   .traffic {
     grid-template-columns: 1fr;
     padding: 12px;
-  }
-  .map .bar button:first-of-type {
-    margin-left: 0;
   }
   .live {
     display: none;
@@ -812,19 +839,11 @@ summary {
   flex-wrap: wrap;
 }
 @media (max-width: 600px) {
-  .map .bar button {
-    font-size: 11px;
-    gap: 3px;
-    padding: 0 5px;
-  }
   .box .op {
     font-size: 12px;
   }
   .box.db-card {
     width: 168px;
-  }
-  .map .bar {
-    gap: 4px;
   }
 }
 .sandbox .react-flow__handle.edge-anchor {
@@ -887,18 +906,6 @@ summary {
 }
 .canvas .react-flow__node-cluster {
   pointer-events: none !important;
-}
-@media (max-width: 600px) {
-  .map .bar {
-    gap: 4px;
-  }
-  .map .bar button {
-    font-size: 11px;
-    padding: 0 5px;
-  }
-  .map .bar button:not(.icon) svg {
-    display: none;
-  }
 }
 .canvas .cluster-frame .port,
 .canvas .box.bundle .port {

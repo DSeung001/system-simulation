@@ -388,9 +388,12 @@ export function Graph({
   function renderNodes(): BoxNode[] {
     const children: BoxNode[] = g.items
       .filter((i) => representative(i.id) === i.id)
-      .map(({ id, kind: k, x, y, center, shard, role }) => {
+      .map(({ id, kind: k, x, y, center, shard, role, service }) => {
         const b = grouped(id),
           members = b?.ids ?? [id];
+        const roleLabel = role
+          ? roleName(role, service === "coupon" || !!c.coupon)
+          : undefined;
         if (b) {
           const placed = g.items.filter((i) => members.includes(i.id));
           x = Math.min(...placed.map((i) => i.x));
@@ -406,19 +409,17 @@ export function Graph({
             : { x, y },
           ariaLabel: b
             ? `${b.name} ${members.length}대 펼치기`
-            : role
-              ? roleName(role, c.coupon)
-              : names[k],
+            : roleLabel || names[k],
           data: {
             k,
             group: b?.name,
-            label: role
-              ? roleName(role, c.coupon)
-              : k === "user" && splitUsers
+            label:
+              roleLabel ??
+              (k === "user" && splitUsers
                 ? center
                   ? "해외 사용자"
                   : "국내 사용자"
-                : undefined,
+                : undefined),
             expand: b ? () => unfold(id) : undefined,
             centerSummary: foldedCenters.some((c) => c.ids[0] === id),
             rename:
@@ -683,6 +684,11 @@ export function Graph({
     });
   }
   const shown = new Set<string>();
+  const couponEntries = new Set(
+    g.items
+      .filter((item) => item.kind === "app" && item.service === "coupon")
+      .map((item) => item.id),
+  );
   const nodeIndex = new Map(nodes.map((node) => [node.id, node]));
   function bounds(id: string) {
     const node = nodeIndex.get(id);
@@ -705,10 +711,15 @@ export function Graph({
   const edges = [...combined.values()].map((e) => {
     const ops = operationText(r, e.keys);
     const rate = e.keys.reduce((v, k) => v + (r.flows[k] || 0), 0);
-    const label = ops
-      .split(" · ")
-      .map((v) => v.split(" ")[0])
-      .join("·");
+    const couponCall = e.keys.some((key) =>
+      couponEntries.has(key.split("-")[1]),
+    );
+    const label = couponCall
+      ? "쿠폰 API"
+      : ops
+          .split(" · ")
+          .map((v) => v.split(" ")[0])
+          .join("·");
     const repeated = shown.has(e.target + label);
     shown.add(e.target + label);
     const color =

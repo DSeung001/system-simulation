@@ -11,6 +11,7 @@ export type Item = Point & {
   id: string;
   kind: Kind;
   role?: NodeRole;
+  service?: "coupon";
   localData?: boolean;
   center?: string;
   shard?: number;
@@ -111,6 +112,7 @@ export function validateDiagram(g: Diagram) {
       !Object.hasOwn(destinations, v.kind) ||
       (v.role !== undefined &&
         (!supportsRole(v.kind) || (v.role !== "read" && v.role !== "write"))) ||
+      (v.service !== undefined && v.service !== "coupon") ||
       (v.localData !== undefined &&
         (!supportsRole(v.kind) || typeof v.localData !== "boolean")) ||
       !/^n\d+$/.test(v.id) ||
@@ -153,10 +155,7 @@ export function validateDiagram(g: Diagram) {
     }
   }
   for (const i of g.items) {
-    if (
-      i.center !== undefined &&
-      !g.centers?.some((c) => c.id === i.center)
-    )
+    if (i.center !== undefined && !g.centers?.some((c) => c.id === i.center))
       throw Error();
     if (
       i.shard !== undefined &&
@@ -368,6 +367,7 @@ export function insert(
               center: copy.center,
               shard: copy.shard,
               role: copy.role,
+              service: copy.service,
               localData: copy.localData,
             }
           : {}),

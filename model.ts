@@ -1,9 +1,11 @@
 import {
   diagram,
+  configure,
   nodeRoles,
   router,
   type Diagram,
   type Kind,
+  type Item,
 } from "./topology.ts";
 export const labels = [
   "L1 캐시 참조",
@@ -96,49 +98,24 @@ export type Config = typeof initial & {
   graph?: Diagram;
   usersCustomized?: boolean;
   coupon?: "normal" | "event";
+  couponLoad?: { rps: number; issuePercent: number };
 };
 export type Key = keyof Config["nodes"];
-export const roleName = (
-  role: keyof typeof nodeRoles,
-  coupon?: Config["coupon"],
-) =>
+export const roleName = (role: keyof typeof nodeRoles, coupon?: boolean) =>
   role === "write" ? (coupon ? "발급 API" : "주문·쓰기 API") : nodeRoles[role];
 type Preset = Omit<Partial<Config>, "nodes" | "slots"> & {
   nodes?: Partial<Config["nodes"]>;
   slots?: Partial<Config["slots"]>;
-  layout?: "standalone" | "roles";
+  layout?: "standalone" | "roles" | "shop-coupon";
 };
-export const couponTraffic = {
-  registered: 50_000_000,
-  monthlyActive: 10_000_000,
-  requestsPerActive: 24,
-  eventRps: 2000,
-  eventMinutes: 15,
+const enterpriseShop = {
+  nodes: { web: 2, app: 4, db: 2, rep: 2, cache: 1 },
+  slots: { rep: 96, app: 16 },
+  static: 0,
 };
-export const couponMonthlyRequests =
-  couponTraffic.monthlyActive * couponTraffic.requestsPerActive;
-const normalCouponRps =
-  (couponMonthlyRequests -
-    couponTraffic.eventRps * couponTraffic.eventMinutes * 60) /
-  (30 * 86400 - couponTraffic.eventMinutes * 60);
+const couponMonthlyRequests = 240_000_000;
 
-export function couponPhase(
-  c: Config,
-  phase: NonNullable<Config["coupon"]>,
-): Config {
-  return {
-    ...c,
-    coupon: phase,
-    daily: 0,
-    users:
-      phase === "event" ? couponTraffic.eventRps : Math.round(normalCouponRps),
-    rate: 1,
-    read: phase === "event" ? 55 : 95,
-    static: 0,
-  };
-}
-
-export const presets: ReadonlyArray<readonly [string, Preset, string?]> = [
+export const presets: ReadonlyArray<readonly [string, Preset]> = [
   ["게시판", { users: 6000 }],
 
   ["단일 서버", { nodes: { lb: 0, web: 1 }, users: 1000 }],
@@ -156,46 +133,30 @@ export const presets: ReadonlyArray<readonly [string, Preset, string?]> = [
       users: 100,
       static: 0,
     },
-    "상품 조회와 주문을 단일 서버에서 처리합니다. 트래픽을 높여 웹 서버의 처리 한계를 확인하세요.",
   ],
+  ["중견기업 쇼핑몰", { nodes: { web: 3 }, users: 1000, static: 0 }],
+  ["대기업 쇼핑몰", { ...enterpriseShop, layout: "roles" }],
   [
-    "중견기업 쇼핑몰",
-    { nodes: { web: 3 }, users: 1000, static: 0 },
-    "로드 밸런서가 같은 쇼핑몰의 상품 조회와 주문을 웹 서버에 분산합니다. 웹 서버를 늘리며 DB 부하를 비교하세요.",
-  ],
-  [
-    "대기업 쇼핑몰",
+    "5천만 사용자 상시 쿠폰 발급",
     {
-      layout: "roles",
-      nodes: { web: 2, app: 4, db: 2, rep: 2, cache: 1 },
-      slots: { rep: 96, app: 16 },
-      static: 0,
+      ...enterpriseShop,
+      layout: "shop-coupon",
+      couponLoad: {
+        rps: Math.round(couponMonthlyRequests / (30 * 86400)),
+        issuePercent: 5,
+      },
     },
-    "상품 조회와 주문을 각 역할의 API에 전달합니다. 조회 요청은 캐시와 읽기 복제본을 사용합니다.",
-  ],
-  [
-    "5천만 사용자 쿠폰 발급",
-    {
-      layout: "roles",
-      coupon: "normal",
-      nodes: { web: 1, app: 2, cache: 1 },
-      slots: { db: 1 },
-      size: 8,
-      ssd: 1,
-    },
-    "뷰티 쇼핑몰의 할인 행사를 가정합니다. 행사 오픈 때 조회와 발급의 부하가 어떻게 달라지는지 확인하세요.",
   ],
 ];
 export function preset(i: number): Config {
   const { layout, ...p } = (presets[i] ?? presets[0])[1];
-  let config: Config = {
+  const config: Config = {
     ...initial,
     ...p,
     usersCustomized: false,
     nodes: { ...initial.nodes, ...p.nodes },
     slots: { ...initial.slots, ...p.slots },
   };
-  if (config.coupon) config = couponPhase(config, "normal");
   if (layout) {
     const graph = diagram(config);
     if (layout === "standalone") {
@@ -207,7 +168,7 @@ export function preset(i: number): Config {
       graph.groups = [
         ...(graph.groups ?? []),
         {
-          name: config.coupon ? "쿠폰 서비스" : "쇼핑몰 API 클러스터",
+          name: "쇼핑몰 API 클러스터",
           ids: appIds,
           folded: false,
         },
@@ -216,12 +177,55 @@ export function preset(i: number): Config {
         item.role = index < apps.length / 2 ? "read" : "write";
       });
     }
-    config.graph = graph;
+    if (layout === "shop-coupon") addCouponSystem(graph);
+    return configure(config, graph);
   }
   return config;
 }
+function addCouponSystem(graph: Diagram) {
+  const web = graph.items.filter((item) => item.kind === "web");
+  const appX = graph.items.find((item) => item.kind === "app")!.x;
+  const row = Math.max(...graph.items.map((item) => item.y)) + 240;
+  const add = (kind: Key, x: number, y: number, role?: Item["role"]) => {
+    const item: Item = {
+      id: `n${graph.items.length}`,
+      kind,
+      x,
+      y,
+      service: "coupon",
+      role,
+    };
+    graph.items.push(item);
+    return item.id;
+  };
+  const read = add("app", appX, row, "read");
+  const issue = add("app", appX, row + 150, "write");
+  const cache = add("cache", appX + 245, row);
+  const db = add("db", appX + 490, row + 75);
+  for (const item of web) {
+    graph.links.push(
+      { source: item.id, target: read },
+      { source: item.id, target: issue },
+    );
+  }
+  graph.links.push(
+    { source: read, target: cache },
+    { source: read, target: db },
+    { source: cache, target: db },
+    { source: issue, target: db },
+  );
+  graph.groups!.find((group) => group.ids.includes(web[0].id))!.name =
+    "쇼핑몰 웹 서버";
+  graph.groups!.push({
+    name: "쿠폰 발급 시스템",
+    ids: [read, issue, cache, db],
+    folded: false,
+  });
+}
+
 export const traffic = (c: Config) =>
-  c.daily ? (c.dau * c.requests * c.peak) / 86400 : c.users * c.rate;
+  (c.daily ? (c.dau * c.requests * c.peak) / 86400 : c.users * c.rate) +
+  (c.couponLoad?.rps ?? 0);
 type Stage = {
   instance?: string;
   id: string;
@@ -244,6 +248,7 @@ export function simulate(c: Config, limit = 15000) {
   const rps = traffic(c),
     count = Math.max(1, Math.min(limit, Math.ceil(rps * 6))),
     weight = Math.max(1, (rps * 6) / count);
+  const couponSamples = Math.round(((c.couponLoad?.rps ?? 0) / rps) * count);
   const t = c.lat.map((v) => v / 1e6),
     mb = c.size / 1024,
     transfer = c.size <= 2 ? (t[6] * c.size) / 2 : t[10] * mb;
@@ -332,7 +337,7 @@ export function simulate(c: Config, limit = 15000) {
       const name =
         displayName ??
         (unit.role
-          ? roleName(unit.role, c.coupon)
+          ? roleName(unit.role, unit.service === "coupon" || !!c.coupon)
           : id
             ? names[id]
             : "클라이언트 통신");
@@ -353,22 +358,32 @@ export function simulate(c: Config, limit = 15000) {
       userKey % 100 < c.skew
         ? shardIds[0]
         : shardIds[userKey % (shardIds.length || 1)];
+    const integratedCoupon =
+      Math.floor(((i + 1) * couponSamples) / count) >
+      Math.floor((i * couponSamples) / count);
     const far = overseas && !c.region && !explicitCenters,
-      asset = rand() * 100 < c.static,
-      read = rand() * 100 < c.read;
+      asset = rand() * 100 < c.static && !integratedCoupon,
+      read =
+        rand() * 100 <
+        (integratedCoupon ? 100 - c.couponLoad!.issuePercent : c.read);
     const edgeHit = rand() * 100 < c.edge,
       cacheHit = rand() * 100 < c.hit;
-    const couponStatus = !!c.coupon && !asset && read && rand() * c.read < 5;
-    const couponRequest =
-      c.coupon && !asset
-        ? couponStatus
-          ? "발급 상태 확인"
-          : read
-            ? "행사·쿠폰 조회"
-            : "쿠폰 발급 요청"
-        : undefined;
-    tr.kind =
-      couponRequest ?? (asset ? "정적 파일" : read ? "DB 읽기" : "쓰기");
+    const coupon = integratedCoupon || (!!c.coupon && !asset);
+    const couponReadPercent = integratedCoupon
+      ? 100 - c.couponLoad!.issuePercent
+      : c.read;
+    const couponStatus = coupon && read && rand() * couponReadPercent < 5;
+    const couponRequest = coupon
+      ? couponStatus
+        ? "발급 상태 확인"
+        : read
+          ? "쿠폰 조회"
+          : "쿠폰 발급 요청"
+      : undefined;
+    const requestName =
+      couponRequest ??
+      (c.couponLoad && !asset ? (read ? "상품 조회" : "주문") : undefined);
+    tr.kind = requestName ?? (asset ? "정적 파일" : read ? "DB 읽기" : "쓰기");
     add((far ? t[12] : c.base) + transfer, "왕복 지연 + 응답 전송");
     let done = false;
     while (!done) {
@@ -401,7 +416,17 @@ export function simulate(c: Config, limit = 15000) {
               "cdn",
               "store",
             ];
-      let kind = priorities.find((k) => paths[k]?.length);
+      const appPaths = c.couponLoad
+        ? paths.app?.filter(
+            (item) => (item.service === "coupon") === integratedCoupon,
+          )
+        : paths.app;
+      let kind =
+        integratedCoupon && at.kind === "web"
+          ? appPaths?.length
+            ? "app"
+            : undefined
+          : priorities.find((k) => (k === "app" ? appPaths : paths[k])?.length);
       if (!kind) {
         if (asset && (at.kind === "web" || at.kind === "app")) {
           add(disk, "로컬 파일 읽기");
@@ -419,7 +444,7 @@ export function simulate(c: Config, limit = 15000) {
         traces["연결 누락"] ??= tr;
         break;
       }
-      let candidates = paths[kind]!;
+      let candidates = (kind === "app" ? appPaths : paths[kind])!;
       const role = asset || read ? "read" : "write";
       if (candidates.some((item) => item.role)) {
         const dedicated = candidates.filter((item) => item.role === role);
@@ -522,7 +547,7 @@ export function simulate(c: Config, limit = 15000) {
           );
           if (cacheHit) {
             done = true;
-            if (!couponRequest) tr.kind = "Redis 적중";
+            if (!requestName) tr.kind = "Redis 적중";
           }
           break;
         case "mq":
@@ -549,7 +574,7 @@ export function simulate(c: Config, limit = 15000) {
           const op = read ? "read" : "write";
           record(at.id, op);
           record(edge, op);
-          if (read && !couponRequest) tr.kind = names[kind] + " 읽기";
+          if (read && !requestName) tr.kind = names[kind] + " 읽기";
           if (at.shard !== undefined)
             tr.kind += ` · ${g.centers?.find((c) => c.id === at.center)?.name ?? ""} · 샤드 ${at.shard + 1}`;
           add(

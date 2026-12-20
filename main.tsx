@@ -24,6 +24,7 @@ import { useState, useRef, useEffect, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ChevronDown,
+  Ellipsis,
   Group,
   BookOpen,
   Route,
@@ -55,9 +56,6 @@ import {
   initial,
   presets,
   preset,
-  couponPhase,
-  couponTraffic,
-  couponMonthlyRequests,
   roleName,
   names,
   labels,
@@ -132,7 +130,15 @@ function validate(v: Config) {
     v.lat.length !== times.length ||
     v.lat.some((x) => !(x > 0 && x <= 1e10 && Number.isFinite(x))) ||
     ![v.daily, v.region, v.ssd].every((x) => [0, 1].includes(x)) ||
-    (v.coupon !== undefined && v.coupon !== "normal" && v.coupon !== "event")
+    (v.coupon !== undefined && v.coupon !== "normal" && v.coupon !== "event") ||
+    (v.couponLoad !== undefined &&
+      (!v.couponLoad ||
+        !Number.isFinite(v.couponLoad.rps) ||
+        v.couponLoad.rps < 0 ||
+        v.couponLoad.rps > 1e8 ||
+        !Number.isFinite(v.couponLoad.issuePercent) ||
+        v.couponLoad.issuePercent < 0 ||
+        v.couponLoad.issuePercent > 95))
   )
     throw Error();
   if (v.graph) {
@@ -224,9 +230,15 @@ function App() {
     [page, show] = useState(""),
     [run, play] = useState(true),
     [large, expand] = useState(false),
+    [more, setMore] = useState(false),
     [capturing, setCapturing] = useState(false),
     [captureError, setCaptureError] = useState("");
   const canvas = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  function closeMore() {
+    setMore(false);
+    moreButton.current?.focus();
+  }
   const [history, dispatch] = useReducer(
     historyReducer<{ config: Config; scenario: number }>,
     undefined,
@@ -360,7 +372,6 @@ function App() {
   }, [page]);
   const g = diagram(c);
   const selectedNode = g.items.find((item) => item.id === selected);
-  const scenarioDescription = presets[scenario]?.[2];
   const previous = old
     ? configure(old.config, diagram(old.config)).nodes
     : null;
@@ -541,139 +552,10 @@ function App() {
         </button>
       </header>
       <main>
-        <section className="top">
-          <button aria-expanded={traffic} onClick={() => fold(!traffic)}>
-            <SlidersHorizontal />
-            트래픽 설정 <ChevronDown />
-          </button>
-          <small className="snapshot">
-            {c.daily ? "DAU" : "동시 사용자"}{" "}
-            <b>{fmt(c.daily ? c.dau : c.users)}</b> · {fmt(r.rps)} RPS · 읽기{" "}
-            {c.read}% · {fmt(c.size)} KB
-          </small>
-          <select
-            aria-label="학습 시나리오"
-            value={scenario}
-            onChange={(e) => {
-              set(preset(+e.target.value), undefined, +e.target.value);
-              save(null);
-            }}
-          >
-            {presets.map(([v], i) => (
-              <option key={v} value={i}>
-                {v} 시나리오
-              </option>
-            ))}
-          </select>
-          <button onClick={() => show("reset")}>
-            <RotateCcw />
-            초기화
-          </button>
-          <div className="history-controls" role="group" aria-label="편집 기록">
-            <button
-              aria-label="실행 취소"
-              title="뒤로 · 실행 취소 (Ctrl/Cmd+Z)"
-              disabled={!history.past.length}
-              onClick={() => travel("undo")}
-            >
-              <Undo2 /> 실행 취소
-            </button>
-            <button
-              aria-label="다시 실행"
-              title="앞으로 · 다시 실행 (Ctrl/Cmd+Shift+Z)"
-              disabled={!history.future.length}
-              onClick={() => travel("redo")}
-            >
-              <Redo2 /> 다시 실행
-            </button>
-          </div>
-          <button
-            className="primary"
-            title="요청 흐름 애니메이션 제어"
-            onClick={() => play(!run)}
-          >
-            {run ? <Pause fill="currentColor" /> : <Play />}
-            {run ? "일시정지" : "흐름 재생"}
-          </button>
-        </section>
         <div className="layout">
-          {(scenarioDescription || c.coupon) && (
-            <section
-              className="panel scenario-details"
-              aria-label="시나리오 설명"
-            >
-              {scenarioDescription && <p>{scenarioDescription}</p>}
-              {c.coupon && (
-                <>
-                  <p>
-                    가입자 {fmt(couponTraffic.registered / 10000)}만 명 · 월간
-                    활성 {fmt(couponTraffic.monthlyActive / 10000)}만 명 · 활성
-                    사용자당 월 {couponTraffic.requestsPerActive}회
-                  </p>
-                  <p>
-                    월 {fmt(couponMonthlyRequests)}건 (30일 평균{" "}
-                    {fmt(couponMonthlyRequests / (30 * 86400))} RPS) · 조회 90%
-                    · 발급 요청 5% · 상태 확인 5%
-                  </p>
-                  <div className="row">
-                    <span>
-                      {c.coupon === "event" ? "행사 오픈" : "평시"} ·{" "}
-                      {fmt(r.rps)} RPS
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        save(state);
-                        set(
-                          couponPhase(
-                            c,
-                            c.coupon === "event" ? "normal" : "event",
-                          ),
-                        );
-                      }}
-                    >
-                      {c.coupon === "event" ? "평시로 돌아가기" : "행사 시작"}
-                    </button>
-                    <small>
-                      오픈 후 {couponTraffic.eventMinutes}분 ·{" "}
-                      {fmt(couponTraffic.eventRps)} RPS
-                    </small>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
-          {traffic && (
-            <aside className="panel traffic">
-              {toggle("daily", "동시 사용자", "DAU")}
-              {range(c.daily ? "dau" : "users", true)}
-              {c.daily ? (
-                <>
-                  {range("requests")}
-                  {range("peak")}
-                </>
-              ) : (
-                range("rate")
-              )}
-              <div className="summary">
-                <span>초당 요청 수</span>
-                <strong>
-                  {fmt(r.rps)} <small>RPS</small>
-                </strong>
-              </div>
-
-              {range("read")}
-
-              {range("static")}
-              {range("size", true)}
-              <button className="full" onClick={() => show("user")}>
-                상세 설정 <ChevronRight />
-              </button>
-            </aside>
-          )}
           <article>
             <div className={"panel map " + (large ? "large" : "")}>
-              <div className="bar">
+              <div className="map-heading">
                 <h3>시스템 아키텍처</h3>
                 <small className="live">
                   {busy
@@ -684,68 +566,210 @@ function App() {
                         ? "표본 시뮬레이션"
                         : "시뮬레이션 중"}
                 </small>
-                <button title="클러스터 설정" onClick={() => show("groups")}>
-                  <Group />
-                  클러스터{g.groups?.length ? " " + g.groups.length : ""}
-                </button>
+                <small className="snapshot">
+                  {c.daily ? "DAU" : "동시 사용자"}{" "}
+                  <b>{fmt(c.daily ? c.dau : c.users)}</b> · {fmt(r.rps)} RPS ·
+                  읽기 {c.read}% · {fmt(c.size)} KB
+                </small>
+              </div>
+              <div
+                className="simulator-toolbar"
+                role="group"
+                aria-label="시뮬레이터 메뉴"
+                onKeyDown={(event) => {
+                  if (more && event.key === "Escape") {
+                    event.stopPropagation();
+                    closeMore();
+                  }
+                }}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget))
+                    setMore(false);
+                }}
+              >
                 <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => show("advice")}
+                  aria-expanded={traffic}
+                  aria-controls="toolbar-traffic"
+                  onClick={() => fold(!traffic)}
                 >
-                  <Lightbulb />
-                  개선사항 추천
+                  <SlidersHorizontal />
+                  트래픽 설정 <ChevronDown />
                 </button>
                 <select
-                  className="architecture-select"
-                  disabled={busy}
-                  aria-label="아키텍처 단계"
-                  value={g.stage ?? ""}
+                  aria-label="학습 시나리오"
+                  value={scenario}
                   onChange={(e) => {
-                    if (!e.target.value) return;
-                    save(state);
-                    pick("");
-                    const stage = Number(e.target.value);
-                    const config =
-                      stage === MULTI_CENTER_STAGE &&
-                      !g.centers?.length &&
-                      c.remote === 0
-                        ? { ...c, remote: MULTI_CENTER_REMOTE }
-                        : c;
-                    set(architecture(config, stage));
+                    set(preset(+e.target.value), undefined, +e.target.value);
+                    save(null);
                   }}
                 >
-                  <option value="">
-                    {c.graph ? "사용자 구성" : "단계 선택"}
-                  </option>
-                  {stages.map((name, i) => (
-                    <option key={name} value={i}>
-                      {i + 1}. {name}
+                  {presets.map(([v], i) => (
+                    <option key={v} value={i}>
+                      {v} 시나리오
                     </option>
                   ))}
                 </select>
-                {old && (
-                  <button title="전후 비교" onClick={() => show("compare")}>
-                    <GitCompare />
-                    비교
+                <button
+                  type="button"
+                  ref={moreButton}
+                  className="toolbar-more"
+                  aria-expanded={more}
+                  aria-controls="simulator-actions"
+                  onClick={() => setMore(!more)}
+                >
+                  <Ellipsis /> 더보기
+                </button>
+                <div
+                  id="simulator-actions"
+                  className={
+                    more ? "toolbar-actions is-open" : "toolbar-actions"
+                  }
+                  onClick={(event) => {
+                    if (
+                      more &&
+                      (event.target as Element).closest("button:enabled")
+                    )
+                      closeMore();
+                  }}
+                >
+                  <button onClick={() => show("reset")}>
+                    <RotateCcw />
+                    초기화
                   </button>
-                )}
-                <button
-                  title="구성도 PNG 다운로드"
-                  onClick={() => void capture()}
-                  disabled={capturing || busy}
-                >
-                  <Camera />
-                  {capturing ? "캡처 중" : "캡처"}
-                </button>
-                <button
-                  className="icon"
-                  title="화면 크기 전환"
-                  onClick={() => expand(!large)}
-                >
-                  {large ? <Minimize2 /> : <Maximize2 />}
-                </button>
+                  <div
+                    className="history-controls"
+                    role="group"
+                    aria-label="편집 기록"
+                  >
+                    <button
+                      aria-label="실행 취소"
+                      title="뒤로 · 실행 취소 (Ctrl/Cmd+Z)"
+                      disabled={!history.past.length}
+                      onClick={() => travel("undo")}
+                    >
+                      <Undo2 /> 실행 취소
+                    </button>
+                    <button
+                      aria-label="다시 실행"
+                      title="앞으로 · 다시 실행 (Ctrl/Cmd+Shift+Z)"
+                      disabled={!history.future.length}
+                      onClick={() => travel("redo")}
+                    >
+                      <Redo2 /> 다시 실행
+                    </button>
+                  </div>
+                  <button
+                    className="primary"
+                    title="요청 흐름 애니메이션 제어"
+                    onClick={() => play(!run)}
+                  >
+                    {run ? <Pause fill="currentColor" /> : <Play />}
+                    {run ? "일시정지" : "흐름 재생"}
+                  </button>
+                  <button title="클러스터 설정" onClick={() => show("groups")}>
+                    <Group />
+                    클러스터{g.groups?.length ? " " + g.groups.length : ""}
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => show("advice")}
+                  >
+                    <Lightbulb />
+                    개선사항 추천
+                  </button>
+                  <select
+                    className="architecture-select"
+                    disabled={busy}
+                    aria-label="아키텍처 단계"
+                    value={g.stage ?? ""}
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      save(state);
+                      pick("");
+                      const stage = Number(e.target.value);
+                      const config =
+                        stage === MULTI_CENTER_STAGE &&
+                        !g.centers?.length &&
+                        c.remote === 0
+                          ? { ...c, remote: MULTI_CENTER_REMOTE }
+                          : c;
+                      set(
+                        architecture(
+                          {
+                            ...config,
+                            coupon: undefined,
+                            couponLoad: undefined,
+                          },
+                          stage,
+                        ),
+                      );
+                      if (more) closeMore();
+                    }}
+                  >
+                    <option value="">
+                      {c.graph ? "사용자 구성" : "단계 선택"}
+                    </option>
+                    {stages.map((name, i) => (
+                      <option key={name} value={i}>
+                        {i + 1}. {name}
+                      </option>
+                    ))}
+                  </select>
+                  {old && (
+                    <button title="전후 비교" onClick={() => show("compare")}>
+                      <GitCompare />
+                      비교
+                    </button>
+                  )}
+                  <button
+                    title="구성도 PNG 다운로드"
+                    onClick={() => void capture()}
+                    disabled={capturing || busy}
+                  >
+                    <Camera />
+                    {capturing ? "캡처 중" : "캡처"}
+                  </button>
+                  <button
+                    className="icon"
+                    title={large ? "구성도 확대 닫기" : "구성도 확대"}
+                    aria-label={large ? "구성도 확대 닫기" : "구성도 확대"}
+                    onClick={() => expand(!large)}
+                  >
+                    {large ? <Minimize2 /> : <Maximize2 />}
+                  </button>
+                </div>
               </div>
+              <aside
+                id="toolbar-traffic"
+                className="panel traffic"
+                hidden={!traffic}
+              >
+                {toggle("daily", "동시 사용자", "DAU")}
+                {range(c.daily ? "dau" : "users", true)}
+                {c.daily ? (
+                  <>
+                    {range("requests")}
+                    {range("peak")}
+                  </>
+                ) : (
+                  range("rate")
+                )}
+                <div className="summary">
+                  <span>초당 요청 수</span>
+                  <strong>
+                    {fmt(r.rps)} <small>RPS</small>
+                  </strong>
+                </div>
+
+                {range("read")}
+
+                {range("static")}
+                {range("size", true)}
+                <button className="full" onClick={() => show("user")}>
+                  상세 설정 <ChevronRight />
+                </button>
+              </aside>
               {captureError && <small role="alert">{captureError}</small>}
               <div className="canvas" ref={canvas}>
                 <aside className="component-tools" aria-label="요소 추가">
@@ -1192,7 +1216,10 @@ function App() {
                     <option value="">공용</option>
                     {(Object.keys(nodeRoles) as NodeRole[]).map((role) => (
                       <option key={role} value={role}>
-                        {roleName(role, c.coupon)}
+                        {roleName(
+                          role,
+                          selectedNode.service === "coupon" || !!c.coupon,
+                        )}
                       </option>
                     ))}
                   </select>
